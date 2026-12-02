@@ -1,6 +1,10 @@
 version: 1
 environment:
   name: local
+  # The reset of every run deletes data, so a run starts only in an environment
+  # that opts in. The compose stack creates the markers of SDD section 4.9 for
+  # the name local.
+  allowReset: true
   # The compose stack gives this environment its own broker, so the default
   # prefix citadel. is sufficient. On a vhost that other environments share,
   # set a prefix and reset.queuePrefix of your own.

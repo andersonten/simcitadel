@@ -10,6 +10,19 @@ stringData:
   password: {{ .Values.appDb.auth.password | quote }}
   database: {{ .Values.appDb.auth.database | quote }}
 ---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "citadel-stack.componentName" (dict "root" . "component" "app-db-init") }}
+  labels:
+    {{- include "citadel-stack.labels" . | nindent 4 }}
+data:
+  # The app-db marker of SDD section 4.9. The image runs this file on the
+  # first boot, and the emptyDir makes every start of the pod a first boot.
+  citadel-environment.sql: |
+    CREATE TABLE IF NOT EXISTS citadel_environment (name text PRIMARY KEY);
+    INSERT INTO citadel_environment (name) VALUES ('{{ include "citadel-stack.environmentName" . | replace "'" "''" }}') ON CONFLICT DO NOTHING;
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -68,6 +81,9 @@ spec:
             # The server puts the Unix socket and the lock file here.
             - name: run
               mountPath: /var/run/postgresql
+            - name: init
+              mountPath: /docker-entrypoint-initdb.d
+              readOnly: true
           livenessProbe:
             exec:
               command: ["sh", "-c", 'pg_isready -U "$POSTGRES_USER" -d "$POSTGRES_DB"']
@@ -83,6 +99,9 @@ spec:
           emptyDir: {}
         - name: run
           emptyDir: {}
+        - name: init
+          configMap:
+            name: {{ include "citadel-stack.componentName" (dict "root" . "component" "app-db-init") }}
 ---
 apiVersion: v1
 kind: Service
