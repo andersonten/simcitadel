@@ -1,6 +1,7 @@
 global:
-  imagePullSecrets:
-    - name: citadel-registry
+  # The chart images are public on GHCR and Docker Hub. Add a pull secret only
+  # for a private mirror, for example [{name: my-registry}].
+  imagePullSecrets: []
 
 owner: ""
 
@@ -15,6 +16,9 @@ environment:
   name: ""
 
 wiremock:
+  # Set false when the environment has its own WireMock. Point
+  # targets.wiremock in citadel.yaml at it.
+  enabled: true
   image:
     repository: wiremock/wiremock
     tag: "3.12.1"
@@ -34,6 +38,23 @@ wiremock:
       memory: 512Mi
 
 rabbitmq:
+  # Set false when the environment has its own broker. The sidecars then read
+  # the AMQP URL from existingSecret, and the hook Job of aePolicy calls
+  # managementUrl.
+  enabled: true
+  # The Secret that holds the AMQP URL of the existing broker, with the vhost in
+  # its path. The chart reads it only when enabled is false.
+  existingSecret: ""
+  existingSecretKey: amqp-url
+  # The management API of the existing broker, for example
+  # http://rabbitmq.shared.svc:15672. The hook Job needs it when enabled is
+  # false and aePolicy.enabled is true.
+  managementUrl: ""
+  # The Secret that holds the management user and password. An empty value
+  # means existingSecret.
+  managementSecret: ""
+  managementUsernameKey: username
+  managementPasswordKey: password
   image:
     repository: rabbitmq
     tag: "4.3.4-management"
@@ -47,7 +68,8 @@ rabbitmq:
     password: citadel
   # The vhost of this environment. The chart writes it into the path of the
   # AMQP URL, and the hook Job creates it when it is not "/". A vhost must not
-  # contain a space or a plus sign.
+  # contain a space or a plus sign. With an existing broker, the vhost must
+  # exist, and it must equal the vhost in the path of the existing AMQP URL.
   vhost: "/"
   # The image declares no USER. The rabbitmq account in the image is 999:999.
   podSecurityContext:
@@ -65,6 +87,10 @@ rabbitmq:
 # The hook Job of SDD 7.4 imports the Citadel topology and applies the
 # alternate-exchange policy through the management API.
 aePolicy:
+  # Set false when the broker already holds the unroutable exchange and queue,
+  # the policy and the reset guard marker exchange. SDD sections 7.3, 7.4 and
+  # 4.9 give each object.
+  enabled: true
   # The policy sends an unroutable message to <namePrefix>unroutable.ae. On a
   # vhost that other environments share, give each environment its own name
   # and a pattern that matches only its exchanges.
@@ -145,6 +171,9 @@ eventCapture:
       memory: 128Mi
 
 appDb:
+  # Set false when the app has its own database. The chart then creates no
+  # citadel_environment table. Run the SQL of SDD section 4.9 one time instead.
+  enabled: true
   image:
     repository: postgres
     tag: "15"

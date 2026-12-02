@@ -349,6 +349,7 @@ behind the `integration` build tag, so `go test ./...` does not trigger it.
 | `verify`           | Full gate: fmt, tidy, vet, build, unit tests                    |
 | `citadel`          | Build the CLI binary with the build identity                    |
 | `test-integration` | Run the container-backed tests                                  |
+| `test-chart`       | Lint the Helm chart and run its render tests. Needs helm        |
 | `stack-up`         | Start the compose stack and wait for healthy                    |
 | `stack-down`       | Stop the stack and remove volumes                               |
 | `stack-verify`     | Start, assert healthy, then stop                                |
@@ -360,6 +361,11 @@ The Helm chart in `deploy/helm/citadel-stack/` deploys the sidecars beside the
 application in a namespace. The `kubernetes` block in `citadel.yaml` holds the
 context, namespace, and port forwards. Run `citadel forward` to open the tunnels
 before a scenario run.
+
+An environment that already has a broker, a WireMock and a database can install
+the event trigger and the event capture only. Set `rabbitmq.enabled`,
+`wiremock.enabled` and `appDb.enabled` to `false`. The "Sidecars only" section
+of [docs/integration-guide.md](docs/integration-guide.md) gives the values.
 
 ## Design documentation
 

@@ -1,3 +1,4 @@
+{{- if .Values.rabbitmq.enabled }}
 apiVersion: v1
 kind: Secret
 metadata:
@@ -67,11 +68,16 @@ spec:
             # The broker opens a log file at boot and fails on a read-only path.
             - name: logs
               mountPath: /var/log/rabbitmq
+          # Each probe starts a second Erlang VM for the CLI. Under the CPU
+          # limit that takes more than the default timeout of 1 s, and the
+          # kubelet then restarts a healthy broker. The compose healthcheck
+          # uses the same 10 s.
           livenessProbe:
             exec:
               command: ["rabbitmq-diagnostics", "-q", "check_port_connectivity"]
             initialDelaySeconds: 30
             periodSeconds: 10
+            timeoutSeconds: 10
           readinessProbe:
             # check_running waits for the broker to accept definitions, which
             # check_port_connectivity alone does not guarantee.
@@ -79,6 +85,7 @@ spec:
               command: ["rabbitmq-diagnostics", "-q", "check_running"]
             initialDelaySeconds: 15
             periodSeconds: 5
+            timeoutSeconds: 10
       volumes:
         - name: data
           emptyDir: {}
@@ -104,35 +111,4 @@ spec:
       protocol: TCP
   selector:
     {{- include "citadel-stack.selectorLabels" (dict "root" . "component" "rabbitmq") | nindent 4 }}
----
-apiVersion: v1
-kind: ConfigMap
-metadata:
-  name: {{ include "citadel-stack.componentName" (dict "root" . "component" "rabbitmq-definitions") }}
-  labels:
-    {{- include "citadel-stack.labels" . | nindent 4 }}
-{{- $vhost := include "citadel-stack.vhost" . | toJson }}
-{{- $prefix := include "citadel-stack.namePrefix" . }}
-{{- $exchange := printf "%sunroutable.ae" $prefix | toJson }}
-{{- $queue := printf "%sunroutable" $prefix | toJson }}
-{{- $marker := printf "%senvironment.%s" $prefix (include "citadel-stack.environmentName" .) | toJson }}
-data:
-  # The marker exchange of SDD section 4.9 tells the reset guard that this
-  # broker belongs to a test environment. No message goes to it.
-  definitions.json: |
-    {
-      "exchanges": [
-        { "name": {{ $exchange }}, "vhost": {{ $vhost }}, "type": "fanout", "durable": true, "auto_delete": false, "internal": false, "arguments": {} },
-        { "name": {{ $marker }}, "vhost": {{ $vhost }}, "type": "fanout", "durable": true, "auto_delete": false, "internal": false, "arguments": {} }
-      ],
-      "queues": [
-        { "name": {{ $queue }}, "vhost": {{ $vhost }}, "durable": true, "auto_delete": false, "arguments": {} }
-      ],
-      "bindings": [
-        { "source": {{ $exchange }}, "vhost": {{ $vhost }}, "destination": {{ $queue }}, "destination_type": "queue", "routing_key": "", "arguments": {} }
-      ]
-    }
-  # The policy of SDD section 7.4. On a vhost that other environments share,
-  # narrow aePolicy.pattern to the exchanges of this environment.
-  policy.json: |
-    {{- dict "pattern" .Values.aePolicy.pattern "apply-to" "exchanges" "priority" (int .Values.aePolicy.priority) "definition" (dict "alternate-exchange" (printf "%sunroutable.ae" $prefix)) | toJson | nindent 4 }}
+{{- end }}

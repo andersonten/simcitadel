@@ -1,11 +1,31 @@
 Citadel stack deployed as release {{ .Release.Name }}.
 
 Components:
+{{- if .Values.wiremock.enabled }}
   - WireMock
+{{- end }}
+{{- if .Values.rabbitmq.enabled }}
   - RabbitMQ
+{{- end }}
   - Event Trigger
   - Event Capture
+{{- if .Values.appDb.enabled }}
   - Application Database (Postgres)
+{{- end }}
+{{- if not .Values.rabbitmq.enabled }}
+
+The sidecars read the AMQP URL from Secret {{ .Values.rabbitmq.existingSecret }}.
+{{- end }}
+{{- if not .Values.aePolicy.enabled }}
+
+aePolicy.enabled is false. The broker must already hold the unroutable
+exchange and queue, the alternate-exchange policy and the reset guard marker.
+{{- end }}
+{{- if not .Values.appDb.enabled }}
+
+appDb.enabled is false. Create the citadel_environment table in the app
+database with the SQL of docs/sdd.md section 4.9.
+{{- end }}
 
 Set the owner label in values.yaml to identify the team that owns this release.
 

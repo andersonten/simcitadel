@@ -49,6 +49,25 @@ jobs:
       - name: container-backed tests
         run: make test-integration
 
+  chart:
+    name: helm chart
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      # The runner image holds helm. The render tests of the chart run
+      # helm template for each set of values that they check.
+      - name: helm version
+        run: helm version
+
+      - name: lint and render tests
+        run: make test-chart
+
   stack:
     name: compose stack
     runs-on: ubuntu-latest

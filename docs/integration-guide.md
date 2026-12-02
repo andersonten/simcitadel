@@ -602,6 +602,60 @@ Set these chart values to the same names:
 Run `citadel doctor` before the first run. It lists the queues that the reset
 purges and the queues that keep their messages.
 
+### Sidecars only
+
+A platform can give each environment its own broker, WireMock and database.
+In that case, install only the event trigger and the event capture beside the
+app. Citadel then drives the same services as the app.
+
+Put the AMQP URL of the broker in a Secret. The path of the URL names the
+vhost:
+
+```bash
+kubectl create secret generic team-a-broker \
+  --from-literal=amqp-url='amqp://citadel:secret@rabbitmq.platform.svc:5672/team-a' \
+  --from-literal=username=citadel \
+  --from-literal=password=secret
+```
+
+Install the chart with the three services disabled:
+
+```yaml
+# values-sidecars.yaml
+rabbitmq:
+  enabled: false
+  existingSecret: team-a-broker
+  existingSecretKey: amqp-url
+  vhost: team-a
+  managementUrl: http://rabbitmq.platform.svc:15672
+wiremock:
+  enabled: false
+appDb:
+  enabled: false
+```
+
+```bash
+helm install team-a deploy/helm/citadel-stack -f values-sidecars.yaml
+```
+
+The hook Job declares the unroutable exchange and queue, the reset guard
+marker exchange and the alternate-exchange policy. It reads the management
+user and password from the keys `username` and `password` of the same Secret.
+Set `rabbitmq.managementSecret` to read them from another Secret. The user
+needs the `management` and `policymaker` tags and full permissions on the
+vhost. The vhost must exist, because the Job does not create it.
+
+If the platform applies the topology itself, set `aePolicy.enabled: false`. The
+chart then renders no Job and needs no `managementUrl`.
+
+The chart creates no `citadel_environment` table in a database that it does
+not own. Run the SQL of section 4.9 of `docs/sdd.md` one time in the app
+database.
+
+Point `targets.wiremock`, `targets.rabbitmq` and `targets.app-db` in the
+cluster `citadel.yaml` at the services of the platform. Then run
+`citadel doctor`.
+
 ## Checklist for a new team
 
 1. Create `simulation/` with the subdirectories listed above.

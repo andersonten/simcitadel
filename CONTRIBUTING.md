@@ -16,14 +16,17 @@ no issue.
 make verify              # the full gate: fmt, tidy, vet, build, unit tests
 go test -race ./...      # run for any change to concurrency or AMQP code
 make test-integration    # container-backed tests, needs a Docker daemon
+make test-chart          # helm lint and the chart render tests, needs helm
 make stack-verify        # every compose service reaches healthy, then stops
 ```
+
+Run `make test-chart` for every change under `deploy/helm`.
 
 A change is ready when `make verify` exits 0 and the race detector is clean.
 Run `go build ./...` after every file change rather than at the end.
 
-CI runs the same commands, plus `make stack-verify` and a GoReleaser config
-check.
+CI runs the same commands, plus `make test-chart`, `make stack-verify` and a
+GoReleaser config check.
 
 ## Go conventions
 
