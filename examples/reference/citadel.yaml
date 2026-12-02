@@ -53,3 +53,20 @@ paths:
   scenarios: scenarios
   payloads: payloads
   wiremock: wiremock
+
+# validate and run read only the pinned files in contracts/. Only citadel
+# contracts pull resolves the source references below, so validate needs none
+# of these variables.
+contracts:
+  dir: contracts
+  backstage:
+    url: "${BACKSTAGE_URL}"
+    token: "${BACKSTAGE_TOKEN}"
+  apis:
+    - name: gateway
+      introspect:
+        url: "${GATEWAY_URL}"
+        headers:
+          Authorization: "Bearer ${GATEWAY_TOKEN}"
+    - name: journal-article-events
+      backstage: api:default/journal-article-events

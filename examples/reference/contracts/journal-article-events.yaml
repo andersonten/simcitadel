@@ -1,0 +1,29 @@
+# A trimmed reference contract. It holds only the legacy message that the
+# reference scenarios publish. A real pack gets this file from citadel contracts pull.
+asyncapi: 2.6.0
+info:
+  title: Journal article events
+  version: 1.0.0
+channels:
+  Journal.Article:
+    publish:
+      message:
+        $ref: '#/components/messages/ArticleSubmitted'
+components:
+  messages:
+    ArticleSubmitted:
+      name: Article-Submitted
+      payload:
+        $ref: '#/components/schemas/ArticleSubmittedData'
+  schemas:
+    ArticleSubmittedData:
+      type: object
+      required:
+        - articleId
+        - spaceId
+      properties:
+        articleId:
+          type: integer
+        spaceId:
+          type: string
+          minLength: 1
