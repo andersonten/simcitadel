@@ -188,6 +188,12 @@ ask for it.
 --timeout <dur>        Whole-run ceiling. Default 10m. Distinct from per-step timeouts
 ```
 
+`run` and `reset` flag:
+
+```
+--i-know-this-is-not-prod   Override the name denylist of the reset guard (§4.9). Nothing else
+```
+
 `--step-through` is the single interactive affordance and it fails loudly
 without a TTY rather than hanging, which is the failure mode C2 is guarding
 against.
@@ -210,9 +216,9 @@ shown.
 | # | Phase | On failure |
 |--|--|--|
 | 1 | Load and interpolate config (§5.2) | 2 |
-| 2 | Static validation of every scenario to be run (§13) | 2 |
+| 2 | Static validation of every scenario to be run (§13), then the reset policy of the guard (§4.9) | 2 |
 | 3 | Acquire the environment lock (§4.8) | 5 |
-| 4 | Preflight: health of every target the scenario references (§4.10) | 3 |
+| 4 | Preflight: health of every target the scenario references (§4.10), then the environment markers of the guard (§4.9) | 3, or 2 for a marker that is absent |
 | 5 | Load the WireMock pack under `paths.wiremock` (§5.1) | 3 |
 | 6 | Acquire Hydra token if any target needs auth (§9) | 3 |
 | 7 | Reset (§4.9) | 3 |
@@ -398,7 +404,8 @@ that case there is nothing to run.
 
 ### 4.9 Reset
 
-Unconditional, always, before every run. Order matters and is fixed.
+Unconditional, always, before every run. Order matters and is fixed. The reset
+guard below must pass first.
 
 1. `POST {wiremock}/__admin/scenarios/reset`
 2. `DELETE {wiremock}/__admin/requests`
@@ -430,6 +437,67 @@ real state and it produces a scenario that fails on a message it never sent.
 then cannot touch the queues of another environment. When environments must
 share a vhost, each environment sets its own `environment.namePrefix` and its
 own `reset.queuePrefix`. The reset then keeps every other queue of the vhost.
+
+**The reset guard.** The reset deletes data. Citadel refuses a reset in an
+environment that does not prove that it is a test environment. `citadel run` and
+`citadel reset` apply the same guard. Each refusal exits 2 and names the key or
+the target.
+
+1. Opt-in. The config must set `environment.allowReset: true`. Without it, the
+   command stops before it takes the lock.
+2. Denylist. Citadel splits `environment.name` on `-`, `_` and `.`. It compares
+   each token with `prod`, `production` and `live`, without regard to case. A
+   match stops the command before it takes the lock.
+3. Broker marker. The vhost of `targets.rabbitmq.amqpUrl` must hold the exchange
+   `<namePrefix>environment.<name>`. Citadel reads
+   `GET /api/exchanges/{vhost}/{exchange}` after the preflight. A 200 passes, and a
+   404 stops the run, for example
+   `rabbitmq: exchange citadel.environment.local is absent in vhost /`. Any other
+   answer is an environment problem and exits 3.
+4. App-db marker. The check runs only when a scenario of the run has a
+   `reset.truncate` list. The table `citadel_environment` must hold a row with
+   `name` equal to `environment.name`. An absent table, an unreadable table or
+   no row stops the run.
+
+The flag `--i-know-this-is-not-prod` overrides the denylist only. Citadel logs a
+warning when the flag overrides a match. The flag does not override the opt-in
+or a marker. `citadel reset` truncates no table, so it checks the broker marker
+only.
+
+The compose stack creates both markers for the name in `CITADEL_ENVIRONMENT`,
+and the default is `local`. The `rabbitmq-init` service declares the exchange.
+The `app-db-init` service creates the table and the row on each start. The
+chart declares the exchange in `definitions.json`, and an init script of
+`app-db` creates the table. The chart value `environment.name` holds the name,
+and the default is the release name.
+
+To mark a broker that exists already, send
+`PUT /api/exchanges/{vhost}/{exchange}` with the body
+`{"type":"fanout","durable":true}`. To mark an app database that exists already,
+run this SQL one time. For Postgres:
+
+```sql
+CREATE TABLE IF NOT EXISTS citadel_environment (name text PRIMARY KEY);
+INSERT INTO citadel_environment (name) VALUES ('local') ON CONFLICT DO NOTHING;
+```
+
+For SQL Server:
+
+```sql
+IF OBJECT_ID(N'citadel_environment', N'U') IS NULL
+  CREATE TABLE citadel_environment (name nvarchar(255) NOT NULL PRIMARY KEY);
+IF NOT EXISTS (SELECT 1 FROM citadel_environment WHERE name = N'local')
+  INSERT INTO citadel_environment (name) VALUES (N'local');
+```
+
+**[SDD decision]** WireMock gets no marker. Its reset clears the scenario state
+and the request journal of a mock, and a mock holds no production data. A wrong
+reset deletes real data only on the broker and on the app database.
+
+**[SDD decision]** The markers live in the targets. A config that points at
+the wrong broker or the wrong database fails on the target, and a correct name
+does not hide it. The denylist is fixed in the code, and no config key changes
+it. It is a second check against a name that a person reads as production.
 
 **What reset does not do.** It does not reset Debezium, and it cannot. A
 Postgres replication slot lives in the database, so a shadow database that
@@ -513,6 +581,7 @@ version: 1
 environment:
   name: local              # Used in queue names, bundle metadata, and lock messages
   namePrefix: citadel.     # Optional. Prefix of the Citadel queue and exchange names (§7.2)
+  allowReset: true         # Required for run and reset. Opt-in to the reset guard (§4.9)
 
 reset:
   queuePrefix: team-a.     # Optional. Limits the purge of §4.9 on a shared vhost
@@ -618,6 +687,10 @@ of Citadel uses this vhost.
 `environment.namePrefix` defaults to `citadel.`. The capture service reads the
 same value from `EVENT_CAPTURE_NAME_PREFIX`, and the two values must be equal.
 `reset.queuePrefix` has no default. Without it, the reset purges the whole vhost.
+
+`environment.allowReset` defaults to `false`. `citadel run` and `citadel reset`
+exit 2 without it, because the reset guard of §4.9 needs an explicit opt-in.
+`citadel validate` does not need it, and `citadel doctor` reports it.
 
 `paths.wiremock` is the pack the run loads in phase 5 of §4.2. It holds the
 mappings, in either the single-mapping or the `{"mappings": [...]}` form, and an
@@ -902,6 +975,7 @@ is `citadel.`. The names are these:
 | Unroutable queue | `<namePrefix>unroutable` | `citadel.unroutable` |
 | Alternate exchange | `<namePrefix>unroutable.ae` | `citadel.unroutable.ae` |
 | Spy queue | `<namePrefix>spy.<exchange>` | `citadel.spy.<exchange>` |
+| Environment marker exchange | `<namePrefix>environment.<name>` | `citadel.environment.local` |
 
 A spy queue keeps the dots of its exchange:
 `citadel.spy.public.orchestration-engine.Article.v1`. Bound with routing key `#`.
@@ -1412,6 +1486,10 @@ namespace.
 - `environment.namePrefix` sets the prefix of §7.2, and the default is
   `citadel.`. It must equal `environment.namePrefix` in the cluster
   `citadel.yaml`.
+- `environment.name` sets the name of the markers of §4.9, and the default is
+  the release name. It must equal `environment.name` in the cluster
+  `citadel.yaml`. The definitions declare the marker exchange, and an init
+  script of `app-db` creates the marker table.
 - `aePolicy.name`, `aePolicy.pattern` and `aePolicy.priority` set the policy of
   §7.4. The defaults are `citadel-alternate-exchange`, `^(public|private)\.`
   and `0`.
@@ -1476,6 +1554,7 @@ remediation sentence on failure. The value is entirely in the remediation text.
 | Spy queues bound | Which exchange is missing, and that the app may still be starting |
 | Alternate-exchange policy present | The `PUT` to apply it, with the configured vhost and names |
 | Queues the reset purges | The vhost, the queues that the reset of §4.9 purges, and a warning when `reset.queuePrefix` is empty |
+| Reset guard | The opt-in, the denylist verdict, the broker marker and the `PUT` that creates it, the app-db marker and its SQL, and the targets that the reset touches |
 | Debezium connector `RUNNING` | Connector state and last error verbatim |
 | Debezium image tag matches the app's devops template | Which versions differ, and that the local pipeline is not the one production runs |
 | Heartbeat disabled | That the action query will kill or pollute the run (§10.1) |
@@ -1557,6 +1636,9 @@ diagnostic that does not work:
   its scope.
 - Two environments on one vhost with two name prefixes hold two locks and keep
   their unroutable messages apart.
+- A run against a broker without its marker, an app database without its
+  marker, or a denied name exits 2 before any purge, and the queue message and
+  the table row survive. A fully marked environment runs and resets.
 - A malformed envelope fails the run even with no assertion on it.
 - A step that cannot reach its target exits 3, not 1.
 

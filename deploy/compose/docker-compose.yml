@@ -31,6 +31,8 @@ services:
     environment:
       RABBITMQ_DEFAULT_USER: "${RABBITMQ_DEFAULT_USER:-citadel}"
       RABBITMQ_DEFAULT_PASS: "${RABBITMQ_DEFAULT_PASS:-citadel}"
+      # The broker marker of SDD section 4.9. It must equal environment.name.
+      CITADEL_ENVIRONMENT: "${CITADEL_ENVIRONMENT:-local}"
     volumes:
       - ./definitions.json:/etc/rabbitmq/definitions.json:ro
     entrypoint: ["sh", "-c"]
@@ -47,7 +49,11 @@ services:
           -X PUT "$$API/policies/%2F/citadel-alternate-exchange" \
           -H 'Content-Type: application/json' \
           -d '{"pattern":"^(public|private)\\.","apply-to":"exchanges","priority":0,"definition":{"alternate-exchange":"citadel.unroutable.ae"}}'
-        echo "rabbitmq topology and policy applied"
+        curl -sf -u "$$AUTH" --retry 10 --retry-all-errors --retry-delay 2 \
+          -X PUT "$$API/exchanges/%2F/citadel.environment.$${CITADEL_ENVIRONMENT}" \
+          -H 'Content-Type: application/json' \
+          -d '{"type":"fanout","durable":true}'
+        echo "rabbitmq topology, policy and environment marker applied"
 
   wiremock:
     image: wiremock/wiremock:3.12.1@sha256:c3cf12f602139e3ffb4e042b246887ff6cadf3bcbb32625392d45f12e8f634d4
@@ -85,6 +91,32 @@ services:
       timeout: 5s
       retries: 5
       start_period: 10s
+
+  # The app-db marker of SDD section 4.9. An init script in the image runs only
+  # on an empty volume, so this service also marks a volume that predates the
+  # marker. Both statements are idempotent.
+  app-db-init:
+    image: postgres:15@sha256:5f72c7b5bd616308ccfd2e74d6be16fb06364e5eecbb815fe9dc6ab9761d2111
+    depends_on:
+      app-db:
+        condition: service_healthy
+    restart: "no"
+    environment:
+      PGHOST: app-db
+      PGDATABASE: "${POSTGRES_DB:-citadel}"
+      PGUSER: "${POSTGRES_USER:-citadel}"
+      PGPASSWORD: "${POSTGRES_PASSWORD:-citadel}"
+      # It must equal environment.name.
+      CITADEL_ENVIRONMENT: "${CITADEL_ENVIRONMENT:-local}"
+    entrypoint: ["sh", "-c"]
+    command:
+      - |
+        set -e
+        psql -v ON_ERROR_STOP=1 -v name="$$CITADEL_ENVIRONMENT" <<'SQL'
+        CREATE TABLE IF NOT EXISTS citadel_environment (name text PRIMARY KEY);
+        INSERT INTO citadel_environment (name) VALUES (:'name') ON CONFLICT DO NOTHING;
+        SQL
+        echo "app-db environment marker applied"
 
   event-trigger:
     build:
@@ -174,6 +206,8 @@ services:
     depends_on:
       app-db:
         condition: service_healthy
+      app-db-init:
+        condition: service_completed_successfully
       rabbitmq:
         condition: service_healthy
       rabbitmq-init:

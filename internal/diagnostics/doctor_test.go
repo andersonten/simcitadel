@@ -1071,6 +1071,7 @@ func TestRunDoctor_EveryRowOfSection123_HasExactlyOneResult(t *testing.T) {
 		{"Spy queues bound", "spy-queues-bound"},
 		{"Alternate-exchange policy present", "alternate-exchange-policy"},
 		{"Queues the reset purges", "reset-scope"},
+		{"Reset guard", "reset-guard"},
 		{"Debezium connector RUNNING", "debezium-connector-running"},
 		{"Debezium image tag matches the devops template", "debezium-image-tag"},
 		{"Heartbeat disabled", "heartbeat-disabled"},

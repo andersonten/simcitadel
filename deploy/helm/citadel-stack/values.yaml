@@ -9,6 +9,10 @@ owner: ""
 # use two different prefixes.
 environment:
   namePrefix: "citadel."
+  # The name of the markers of the reset guard of SDD section 4.9. It must
+  # equal environment.name in citadel.yaml. An empty value means the release
+  # name.
+  name: ""
 
 wiremock:
   image:

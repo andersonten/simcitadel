@@ -93,6 +93,15 @@ section 7.2. It must equal environment.namePrefix in citadel.yaml.
 {{- end }}
 
 {{/*
+The environment name of the reset guard of SDD section 4.9. The broker marker
+and the app-db marker carry it. It must equal environment.name in citadel.yaml.
+The default is the release name.
+*/}}
+{{- define "citadel-stack.environmentName" -}}
+{{- default .Release.Name .Values.environment.name -}}
+{{- end }}
+
+{{/*
 The AMQP URL of the broker. The default vhost keeps the path "/", and any
 other vhost travels escaped in the path.
 */}}

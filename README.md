@@ -280,6 +280,29 @@ contract covers is a warning, or exit 2 with `strict: true`. See
 `docs/contracts-design.md` for the rules and `docs/integration-guide.md` for the
 workflow.
 
+### Reset guard
+
+The reset deletes data, so `citadel run` and `citadel reset` start only in an
+environment that proves that it is a test environment. Each refusal exits 2 and
+names the key or the target.
+
+| Check            | Pass condition                                                                   |
+|------------------|----------------------------------------------------------------------------------|
+| Opt-in           | The config sets `environment.allowReset: true`                                   |
+| Denylist         | No token of `environment.name` is `prod`, `production` or `live`                 |
+| Broker marker    | The vhost holds the exchange `<namePrefix>environment.<name>`                    |
+| App-db marker    | The table `citadel_environment` holds a row with the environment name            |
+
+Citadel splits the name into tokens on `-`, `_` and `.`, without regard to case.
+The flag `--i-know-this-is-not-prod` overrides the denylist only. The app-db
+marker applies only when a scenario has a `reset.truncate` list.
+
+The compose stack and the Helm chart create both markers. Set
+`CITADEL_ENVIRONMENT` for compose, or `environment.name` for the chart, to the
+value of `environment.name` in `citadel.yaml`. The compose default is `local`.
+`docs/sdd.md` section 4.9 gives the SQL and the request that mark an existing
+database and broker. Run `citadel doctor` to see the verdict of each check.
+
 ## Scenario file format
 
 A scenario is a YAML file with these sections:

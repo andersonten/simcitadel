@@ -36,6 +36,13 @@ func UnroutableExchangeName(prefix string) string {
 	return prefix + "unroutable.ae"
 }
 
+// EnvironmentMarkerName returns the name of the exchange that marks a broker
+// vhost as the test environment of SDD section 4.9. The exchange routes
+// nothing. Its presence is the whole signal.
+func EnvironmentMarkerName(prefix, environment string) string {
+	return prefix + "environment." + environment
+}
+
 // ResetScope selects the queues of one environment inside its vhost, per step 3
 // of SDD section 4.9. NamePrefix is environment.namePrefix. QueuePrefix is
 // reset.queuePrefix, and an empty value selects every queue of the vhost.

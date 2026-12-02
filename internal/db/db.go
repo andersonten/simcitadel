@@ -94,6 +94,22 @@ func Open(ctx context.Context, driver, dsn string) (*sql.DB, error) {
 	return handle, nil
 }
 
+// EnvironmentMarkerTable is the table that marks an application database as
+// the test environment of SDD section 4.9.
+const EnvironmentMarkerTable = "citadel_environment"
+
+// HasEnvironmentMarker reports whether EnvironmentMarkerTable holds a row whose
+// name column equals name. HasEnvironmentMarker returns an error when the table
+// cannot be read, and an absent table is one such case.
+func HasEnvironmentMarker(ctx context.Context, handle *sql.DB, dialect Dialect, name string) (bool, error) {
+	query := fmt.Sprintf("SELECT COUNT(*) FROM %s WHERE name = %s", EnvironmentMarkerTable, dialect.Placeholder(1))
+	var count int
+	if err := handle.QueryRowContext(ctx, query, name).Scan(&count); err != nil {
+		return false, fmt.Errorf("read table %s: %w", EnvironmentMarkerTable, err)
+	}
+	return count > 0, nil
+}
+
 // ScanRows reads every row into a map keyed by column name.
 func ScanRows(rows *sql.Rows) ([]map[string]any, error) {
 	columns, err := rows.Columns()

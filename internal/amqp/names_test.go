@@ -19,6 +19,8 @@ func TestNames_Prefix_PrefixesEveryCitadelObject(t *testing.T) {
 		{"unroutable queue, custom prefix", UnroutableQueueName("team-a."), "team-a.unroutable"},
 		{"alternate exchange, default prefix", UnroutableExchangeName("citadel."), "citadel.unroutable.ae"},
 		{"alternate exchange, custom prefix", UnroutableExchangeName("team-a."), "team-a.unroutable.ae"},
+		{"environment marker, default prefix", EnvironmentMarkerName("citadel.", "local"), "citadel.environment.local"},
+		{"environment marker, custom prefix", EnvironmentMarkerName("team-a.", "pr-12"), "team-a.environment.pr-12"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

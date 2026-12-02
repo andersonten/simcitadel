@@ -41,6 +41,9 @@ type RunConfig struct {
 	SetVars       map[string]string
 	BundleDir     string
 	StepThrough   bool
+
+	// OverrideDenylist lifts the name denylist of SDD section 4.9.
+	OverrideDenylist bool
 }
 
 // StepRecord holds the result of one step or assertion for reporting.
@@ -166,6 +169,13 @@ func runPhases(ctx context.Context, rc RunConfig, runID string, emitter *Emitter
 		return ClassifyError(err)
 	}
 
+	// The opt-in and the denylist need no target, so they stop a run against
+	// the wrong environment before it connects to anything.
+	if err := CheckResetPolicy(rc.Config.Environment, rc.OverrideDenylist); err != nil {
+		slog.Error("reset guard refused the environment", "error", err.Error())
+		return ClassifyError(err)
+	}
+
 	lock, err := acquireLock(ctx, rc.Config.Targets.RabbitMQ.AMQPURL,
 		rc.Config.Environment.NamePrefixOrDefault(), rc.Config.Environment.Name)
 	if err != nil {
@@ -194,6 +204,13 @@ func runPhases(ctx context.Context, rc RunConfig, runID string, emitter *Emitter
 
 	if err := Preflight(ctx, rc.Config, httpClient, scenarios, databases); err != nil {
 		slog.Error("preflight failed", "error", err.Error())
+		return ClassifyError(err)
+	}
+
+	// The markers run after the preflight proves each target answers, and
+	// before the WireMock load, which is the first phase that changes a target.
+	if err := CheckEnvironmentMarkers(ctx, rc.Config, httpClient, databases, anyTruncate(scenarios)); err != nil {
+		slog.Error("reset guard refused the environment", "error", err.Error())
 		return ClassifyError(err)
 	}
 

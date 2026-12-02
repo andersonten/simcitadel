@@ -28,6 +28,9 @@ type lifecycleEnv struct {
 	scenarioResets atomic.Int64
 	requestResets  atomic.Int64
 	boomCalls      atomic.Int64
+	// markerStatus is the answer to the read of the broker marker of SDD
+	// section 4.9. Zero answers 200.
+	markerStatus atomic.Int64
 }
 
 // newLifecycleEnv stands up one server that answers every admin, readiness and
@@ -83,6 +86,13 @@ func newLifecycleEnv(t *testing.T) *lifecycleEnv {
 	mux.HandleFunc("/api/queues/%2F", func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`[]`))
 	})
+	mux.HandleFunc("/api/exchanges/%2F/citadel.environment.verify", func(w http.ResponseWriter, r *http.Request) {
+		if status := env.markerStatus.Load(); status != 0 {
+			w.WriteHeader(int(status))
+			return
+		}
+		_, _ = w.Write([]byte(`{"name":"citadel.environment.verify"}`))
+	})
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`{}`))
 	})
@@ -99,7 +109,7 @@ func newLifecycleEnv(t *testing.T) *lifecycleEnv {
 func (e *lifecycleEnv) config() *config.CitadelConfig {
 	return &config.CitadelConfig{
 		Version:     1,
-		Environment: config.EnvironmentConfig{Name: "verify"},
+		Environment: config.EnvironmentConfig{Name: "verify", AllowReset: true},
 		Targets: config.TargetsConfig{
 			WireMock: &config.WireMockTarget{URL: e.wiremock.URL, AdminURL: e.wiremock.URL + "/__admin"},
 			App:      &config.AppTarget{URL: e.srv.URL},
