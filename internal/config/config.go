@@ -23,6 +23,7 @@ type CitadelConfig struct {
 	Paths       PathsConfig           `yaml:"paths"`
 	Reset       ResetConfig           `yaml:"reset"`
 	Kubernetes  *KubernetesConfig     `yaml:"kubernetes"`
+	Contracts   *ContractsConfig      `yaml:"contracts"`
 
 	// raw holds the configuration as written, before ${VAR} interpolation.
 	raw *CitadelConfig
@@ -471,7 +472,7 @@ func Load(path string) (*CitadelConfig, error) {
 		return nil, fmt.Errorf("decode config file %s: %w", path, err)
 	}
 
-	if err := interpolateNode(&doc); err != nil {
+	if err := interpolateNode(&doc, deferredNodes(&doc)); err != nil {
 		return nil, err
 	}
 
@@ -511,9 +512,10 @@ func (c *CitadelConfig) Raw() *CitadelConfig {
 
 // interpolateNode walks the YAML node tree and replaces ${VAR} and ${VAR:-default}
 // references in scalar string nodes. It returns an error that names the variable
-// if a referenced variable is not set and has no default.
-func interpolateNode(node *yaml.Node) error {
-	if node == nil {
+// if a referenced variable is not set and has no default. It leaves every node
+// in skip as written.
+func interpolateNode(node *yaml.Node, skip map[*yaml.Node]bool) error {
+	if node == nil || skip[node] {
 		return nil
 	}
 
@@ -527,7 +529,7 @@ func interpolateNode(node *yaml.Node) error {
 	}
 
 	for _, child := range node.Content {
-		if err := interpolateNode(child); err != nil {
+		if err := interpolateNode(child, skip); err != nil {
 			return err
 		}
 	}
@@ -577,6 +579,7 @@ var addressFieldPaths = [][]string{
 	{"targets", "app-db", "dsn"},
 	{"targets", "upstream-shadow", "dsn"},
 	{"targets", "debezium-outbox", "url"},
+	{"contracts", "backstage", "url"},
 }
 
 // validateAddressDefaults checks that no address field uses a ${VAR:-default} reference.
@@ -665,6 +668,7 @@ var knownTopLevelKeys = map[string]bool{
 	"paths":       true,
 	"reset":       true,
 	"kubernetes":  true,
+	"contracts":   true,
 }
 
 // knownTargetKeys lists the keys that the targets block accepts.
@@ -701,6 +705,9 @@ var knownNestedKeys = map[string]map[string]bool{
 	"kubernetes":                    {"context": true, "namespace": true, "forwards": true},
 	"targets.app-db.inbox":          inboxKeys,
 	"targets.upstream-shadow.inbox": inboxKeys,
+	"contracts":                     {"dir": true, "strict": true, "backstage": true, "apis": true},
+	"contracts.backstage":           {"url": true, "token": true},
+	"contracts.apis.introspect":     {"url": true, "headers": true},
 }
 
 // knownElementKeys lists the accepted keys of each object inside a config list.
@@ -709,6 +716,10 @@ var knownNestedKeys = map[string]map[string]bool{
 var knownElementKeys = map[string]map[string]bool{
 	"capture.exchanges":   {"name": true, "declare": true},
 	"kubernetes.forwards": {"service": true, "localPort": true, "remotePort": true},
+	"contracts.apis": {
+		"name": true, "backstage": true, "introspect": true,
+		"pathPrefix": true, "payloadScope": true, "stubPath": true,
+	},
 }
 
 // inboxKeys holds the accepted keys of an inbox block. Both database targets
@@ -815,9 +826,19 @@ func rejectUnknownElementKeys(list []interface{}, path string) error {
 		if !isMap {
 			continue
 		}
-		for key := range element {
+		for key, value := range element {
 			if !allowed[key] {
 				return fmt.Errorf("unknown key %q in %s[%d]", key, path, i)
+			}
+			nested, isMap := value.(map[string]interface{})
+			nestedAllowed, hasNestedSpec := knownNestedKeys[path+"."+key]
+			if !isMap || !hasNestedSpec {
+				continue
+			}
+			for nestedKey := range nested {
+				if !nestedAllowed[nestedKey] {
+					return fmt.Errorf("unknown key %q in %s[%d].%s", nestedKey, path, i, key)
+				}
 			}
 		}
 	}

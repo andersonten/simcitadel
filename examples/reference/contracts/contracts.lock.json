@@ -1,0 +1,20 @@
+{
+  "contracts": [
+    {
+      "name": "gateway",
+      "type": "graphql",
+      "source": "introspect:${GATEWAY_URL}",
+      "etag": "",
+      "sha256": "62209083ee54764f9c0d2a7e431cd1c3c1dc7decaf8344fa66d0dea9ecf21634",
+      "fetchedAt": "2026-12-02T00:00:00Z"
+    },
+    {
+      "name": "journal-article-events",
+      "type": "asyncapi",
+      "source": "backstage:api:default/journal-article-events",
+      "etag": "",
+      "sha256": "6cac5eb08bc594364b469775fb99240a59fb2bb8940abfaeff79b9fdb9f7f02c",
+      "fetchedAt": "2026-12-02T00:00:00Z"
+    }
+  ]
+}

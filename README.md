@@ -170,6 +170,7 @@ make stack-down
 |------------|----------------------------------------------------------------|
 | `run`      | Execute one or more scenario files and report the result       |
 | `validate` | Parse and validate scenarios without running them              |
+| `contracts pull` | Fetch the upstream contracts from Backstage or a gateway |
 | `doctor`   | Check that every dependency is reachable and configured        |
 | `forward`  | Open `kubectl port-forward` tunnels from the Kubernetes config |
 | `version`  | Print the build identity                                       |
@@ -202,6 +203,7 @@ cmd/example-app/      Minimal application that exercises the full pipeline
 internal/amqp/        AMQP connection and publish logic
 internal/capture/     Capture buffer, filtering, and binding
 internal/config/      Configuration parsing and path resolution
+internal/contracts/   Upstream contract checks and contracts pull
 internal/db/          Database driver registration and helpers
 internal/diagnostics/ Diagnostic bundle and doctor checks
 internal/expect/      Expectation evaluation (JSONPath, status, headers)
@@ -260,6 +262,23 @@ Give each environment its own vhost. If environments must share a vhost, give
 each one its own `environment.namePrefix` and its own `reset.queuePrefix`. Set
 `EVENT_CAPTURE_NAME_PREFIX` on the capture service to the same prefix. Run
 `citadel doctor` to see the queues that the reset purges.
+
+### Upstream contracts
+
+The optional `contracts` block lists the upstream APIs that the pack simulates.
+Citadel then checks each stub and each published payload against the real
+contract of the upstream service.
+
+1. Run `citadel contracts pull` with a personal `BACKSTAGE_TOKEN`. The command
+   writes each contract and `contracts.lock.json` into `contracts.dir`.
+2. Commit the files in `contracts.dir`.
+3. `citadel validate` and `citadel run` read only these files. They need no
+   network access and no token.
+
+A stub or payload that breaks its contract is exit 2. A stub or payload that no
+contract covers is a warning, or exit 2 with `strict: true`. See
+`docs/contracts-design.md` for the rules and `docs/integration-guide.md` for the
+workflow.
 
 ## Scenario file format
 

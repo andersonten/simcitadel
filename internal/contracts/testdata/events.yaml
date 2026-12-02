@@ -1,0 +1,81 @@
+asyncapi: 2.6.0
+info:
+  title: Journal events
+  version: 1.0.0
+channels:
+  public.journal.Article.v1:
+    subscribe:
+      message:
+        $ref: '#/components/messages/ArticlePublished'
+  Journal.Article:
+    publish:
+      message:
+        oneOf:
+          - $ref: '#/components/messages/ArticleSubmitted'
+          - messageId: Article-Withdrawn
+            payload:
+              type: object
+              required: [articleId]
+              properties:
+                articleId:
+                  type: integer
+  Journal.Task:
+    subscribe:
+      message:
+        title: Task-Assigned
+        payload:
+          type: object
+          required: [assignee]
+          properties:
+            assignee:
+              type: string
+  Journal.Single:
+    publish:
+      message:
+        name: Something-Else
+        payload:
+          type: object
+          required: [id]
+          properties:
+            id:
+              type: string
+components:
+  messages:
+    ArticlePublished:
+      name: Article.Published
+      payload:
+        $ref: '#/components/schemas/ArticlePublishedEnvelope'
+    ArticleSubmitted:
+      name: Article-Submitted
+      payload:
+        $ref: '#/components/schemas/ArticleSubmittedData'
+  schemas:
+    ArticlePublishedEnvelope:
+      type: object
+      required: [specversion, type, id, data]
+      properties:
+        specversion:
+          type: string
+          const: '1.0'
+        type:
+          type: string
+        id:
+          type: string
+        time:
+          type: string
+          format: date-time
+        data:
+          type: object
+          required: [articleId]
+          properties:
+            articleId:
+              type: integer
+    ArticleSubmittedData:
+      type: object
+      required: [articleId, spaceId]
+      properties:
+        articleId:
+          type: integer
+        spaceId:
+          type: string
+          minLength: 1

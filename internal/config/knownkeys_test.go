@@ -59,6 +59,9 @@ func TestKnownNestedKeys_MatchTheStructTags(t *testing.T) {
 		{"capture", CaptureConfig{}},
 		{"environment", EnvironmentConfig{}},
 		{"reset", ResetConfig{}},
+		{"contracts", ContractsConfig{}},
+		{"contracts.backstage", BackstageConfig{}},
+		{"contracts.apis.introspect", IntrospectSource{}},
 	}
 
 	for _, tc := range cases {
@@ -77,6 +80,38 @@ func TestKnownNestedKeys_MatchTheStructTags(t *testing.T) {
 			structKeys := yamlKeysOf(t, tc.target)
 
 			if !slices.Equal(acceptedKeys, structKeys) {
+				t.Errorf("accepted keys for %q do not match the struct tags\n accepted: %v\n   struct: %v",
+					tc.path, acceptedKeys, structKeys)
+			}
+		})
+	}
+}
+
+// TestKnownElementKeys_MatchTheStructTags is the list element form of the test
+// above.
+func TestKnownElementKeys_MatchTheStructTags(t *testing.T) {
+	cases := []struct {
+		path   string
+		target any
+	}{
+		{"capture.exchanges", CaptureExchange{}},
+		{"kubernetes.forwards", PortForward{}},
+		{"contracts.apis", ContractAPI{}},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.path, func(t *testing.T) {
+			accepted, ok := knownElementKeys[tc.path]
+			if !ok {
+				t.Fatalf("knownElementKeys has no entry for %q", tc.path)
+			}
+			acceptedKeys := make([]string, 0, len(accepted))
+			for key := range accepted {
+				acceptedKeys = append(acceptedKeys, key)
+			}
+			slices.Sort(acceptedKeys)
+
+			if structKeys := yamlKeysOf(t, tc.target); !slices.Equal(acceptedKeys, structKeys) {
 				t.Errorf("accepted keys for %q do not match the struct tags\n accepted: %v\n   struct: %v",
 					tc.path, acceptedKeys, structKeys)
 			}

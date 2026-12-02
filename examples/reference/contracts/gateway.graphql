@@ -1,0 +1,46 @@
+# A trimmed reference contract. It holds only the gateway types that the
+# reference stubs return. A real pack gets this file from citadel contracts pull.
+type ArticleReview_Article {
+	title: String!
+	abstract: String
+	submissionDate: DateTime
+	articleType: ArticleReview_ArticleType
+	researchTopic: ResearchTopic_ResearchTopic
+	journal: Taxonomy_Journal
+	section: Taxonomy_Section
+	authors: [ArticleReview_ArticleAuthor!]!
+}
+type ArticleReview_ArticleAuthor {
+	id: Int!
+	firstName: String!
+	middleName: String
+	lastName: String!
+	order: Int!
+	isCorresponding: Boolean!
+}
+type ArticleReview_ArticleType {
+	id: Int!
+	name: String!
+	maxReviewers: Int
+	noOfIndependentRpt: Int
+}
+scalar DateTime
+type Query {
+	articleReview_article(id: Int!): ArticleReview_Article
+}
+type ResearchTopic_ResearchTopic {
+	id: Int!
+	title: String!
+}
+type Taxonomy_Journal {
+	id: Int!
+	name: String!
+}
+type Taxonomy_JournalSectionPath {
+	journal: Taxonomy_Journal!
+}
+type Taxonomy_Section {
+	id: Int!
+	name: String!
+	paths: [Taxonomy_JournalSectionPath!]!
+}

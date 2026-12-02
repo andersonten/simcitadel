@@ -1,0 +1,44 @@
+openapi: 3.0.3
+info:
+  title: Journal configuration
+  version: 1.0.0
+paths:
+  /configs/{id}:
+    get:
+      responses:
+        '200':
+          description: One configuration
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Config'
+        '404':
+          description: No configuration
+  /configs/current:
+    get:
+      responses:
+        '200':
+          description: The current configuration
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Config'
+  /configs:
+    post:
+      responses:
+        default:
+          description: Any answer
+          content:
+            application/json:
+              schema:
+                type: object
+components:
+  schemas:
+    Config:
+      type: object
+      required: [id, name]
+      properties:
+        id:
+          type: integer
+        name:
+          type: string

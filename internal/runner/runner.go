@@ -22,6 +22,7 @@ import (
 
 	citadelamqp "github.com/andersonten/simcitadel/internal/amqp"
 	"github.com/andersonten/simcitadel/internal/config"
+	"github.com/andersonten/simcitadel/internal/contracts"
 	"github.com/andersonten/simcitadel/internal/diagnostics"
 	"github.com/andersonten/simcitadel/internal/expect"
 	"github.com/andersonten/simcitadel/internal/scenario"
@@ -153,7 +154,7 @@ func runPhases(ctx context.Context, rc RunConfig, runID string, emitter *Emitter
 		state.teardown = append(state.teardown, cancel)
 	}
 
-	scenarios, err := loadAndValidate(rc)
+	scenarios, err := loadAndValidate(ctx, rc)
 	if err != nil {
 		slog.Error("validation failed", "error", err.Error())
 		return ClassifyError(err)
@@ -319,13 +320,14 @@ func scenarioNames(scenarios []*scenario.Scenario) string {
 // It collects every problem across every file before it returns, because SDD
 // section 4.2 phase 2 validates the whole run and a developer who fixes one
 // error at a time pays one round trip per error.
-func loadAndValidate(rc RunConfig) ([]*scenario.Scenario, error) {
+func loadAndValidate(ctx context.Context, rc RunConfig) ([]*scenario.Scenario, error) {
 	paths, err := scenario.ExpandPaths(rc.ScenarioPaths)
 	if err != nil {
 		return nil, &InvalidInputError{Msg: err.Error()}
 	}
 
 	var result []*scenario.Scenario
+	var files []contracts.ScenarioFile
 	var problems []string
 
 	for _, path := range paths {
@@ -353,10 +355,14 @@ func loadAndValidate(rc RunConfig) ([]*scenario.Scenario, error) {
 		rendered.Variables = vars
 
 		result = append(result, rendered)
+		files = append(files, contracts.ScenarioFile{Path: path, Scenario: rendered})
 	}
 
 	if len(problems) > 0 {
 		return nil, &InvalidInputError{Msg: strings.Join(problems, "\n")}
+	}
+	if err := checkContracts(ctx, rc.Config, files); err != nil {
+		return nil, err
 	}
 	return result, nil
 }

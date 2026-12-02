@@ -1,0 +1,120 @@
+{
+  "data": {
+    "__schema": {
+      "queryType": {"name": "Query"},
+      "mutationType": {"name": "Mutation"},
+      "subscriptionType": null,
+      "types": [
+        {
+          "kind": "OBJECT", "name": "Query", "description": null,
+          "fields": [
+            {
+              "name": "article", "description": "Returns one article.",
+              "args": [
+                {"name": "id", "description": null, "type": {"kind": "NON_NULL", "name": null, "ofType": {"kind": "SCALAR", "name": "ID", "ofType": null}}, "defaultValue": null}
+              ],
+              "type": {"kind": "OBJECT", "name": "Article", "ofType": null},
+              "isDeprecated": false, "deprecationReason": null
+            },
+            {
+              "name": "search", "description": null,
+              "args": [
+                {"name": "term", "description": null, "type": {"kind": "SCALAR", "name": "String", "ofType": null}, "defaultValue": "\"all\""},
+                {"name": "first", "description": null, "type": {"kind": "SCALAR", "name": "Int", "ofType": null}, "defaultValue": "10"}
+              ],
+              "type": {"kind": "NON_NULL", "name": null, "ofType": {"kind": "LIST", "name": null, "ofType": {"kind": "NON_NULL", "name": null, "ofType": {"kind": "UNION", "name": "SearchResult", "ofType": null}}}},
+              "isDeprecated": false, "deprecationReason": null
+            }
+          ],
+          "inputFields": null, "interfaces": [], "enumValues": null, "possibleTypes": null
+        },
+        {
+          "kind": "OBJECT", "name": "Mutation", "description": null,
+          "fields": [
+            {
+              "name": "submitArticle", "description": null,
+              "args": [
+                {"name": "input", "description": null, "type": {"kind": "NON_NULL", "name": null, "ofType": {"kind": "INPUT_OBJECT", "name": "ArticleInput", "ofType": null}}, "defaultValue": null}
+              ],
+              "type": {"kind": "NON_NULL", "name": null, "ofType": {"kind": "OBJECT", "name": "Article", "ofType": null}},
+              "isDeprecated": false, "deprecationReason": null
+            }
+          ],
+          "inputFields": null, "interfaces": [], "enumValues": null, "possibleTypes": null
+        },
+        {
+          "kind": "INTERFACE", "name": "Node", "description": null,
+          "fields": [
+            {"name": "id", "description": null, "args": [], "type": {"kind": "NON_NULL", "name": null, "ofType": {"kind": "SCALAR", "name": "ID", "ofType": null}}, "isDeprecated": false, "deprecationReason": null}
+          ],
+          "inputFields": null, "interfaces": [], "enumValues": null,
+          "possibleTypes": [{"kind": "OBJECT", "name": "Article", "ofType": null}]
+        },
+        {
+          "kind": "OBJECT", "name": "Article", "description": "An article with \"quotes\" and a line\nbreak.",
+          "fields": [
+            {"name": "id", "description": null, "args": [], "type": {"kind": "NON_NULL", "name": null, "ofType": {"kind": "SCALAR", "name": "ID", "ofType": null}}, "isDeprecated": false, "deprecationReason": null},
+            {"name": "title", "description": null, "args": [], "type": {"kind": "NON_NULL", "name": null, "ofType": {"kind": "SCALAR", "name": "String", "ofType": null}}, "isDeprecated": false, "deprecationReason": null},
+            {"name": "status", "description": null, "args": [], "type": {"kind": "ENUM", "name": "ArticleStatus", "ofType": null}, "isDeprecated": false, "deprecationReason": null},
+            {"name": "submittedAt", "description": null, "args": [], "type": {"kind": "SCALAR", "name": "DateTime", "ofType": null}, "isDeprecated": false, "deprecationReason": null},
+            {"name": "headline", "description": null, "args": [], "type": {"kind": "SCALAR", "name": "String", "ofType": null}, "isDeprecated": true, "deprecationReason": "Use title."}
+          ],
+          "inputFields": null,
+          "interfaces": [{"kind": "INTERFACE", "name": "Node", "ofType": null}],
+          "enumValues": null, "possibleTypes": null
+        },
+        {
+          "kind": "OBJECT", "name": "Journal", "description": null,
+          "fields": [
+            {"name": "id", "description": null, "args": [], "type": {"kind": "NON_NULL", "name": null, "ofType": {"kind": "SCALAR", "name": "ID", "ofType": null}}, "isDeprecated": false, "deprecationReason": null}
+          ],
+          "inputFields": null, "interfaces": [], "enumValues": null, "possibleTypes": null
+        },
+        {
+          "kind": "UNION", "name": "SearchResult", "description": null,
+          "fields": null, "inputFields": null, "interfaces": null, "enumValues": null,
+          "possibleTypes": [
+            {"kind": "OBJECT", "name": "Article", "ofType": null},
+            {"kind": "OBJECT", "name": "Journal", "ofType": null}
+          ]
+        },
+        {
+          "kind": "ENUM", "name": "ArticleStatus", "description": null,
+          "fields": null, "inputFields": null, "interfaces": null,
+          "enumValues": [
+            {"name": "DRAFT", "description": null, "isDeprecated": false, "deprecationReason": null},
+            {"name": "SUBMITTED", "description": null, "isDeprecated": false, "deprecationReason": null},
+            {"name": "LEGACY", "description": null, "isDeprecated": true, "deprecationReason": null}
+          ],
+          "possibleTypes": null
+        },
+        {
+          "kind": "INPUT_OBJECT", "name": "ArticleInput", "description": null,
+          "fields": null,
+          "inputFields": [
+            {"name": "title", "description": null, "type": {"kind": "NON_NULL", "name": null, "ofType": {"kind": "SCALAR", "name": "String", "ofType": null}}, "defaultValue": null},
+            {"name": "status", "description": null, "type": {"kind": "ENUM", "name": "ArticleStatus", "ofType": null}, "defaultValue": "DRAFT"}
+          ],
+          "interfaces": null, "enumValues": null, "possibleTypes": null
+        },
+        {"kind": "SCALAR", "name": "DateTime", "description": null, "fields": null, "inputFields": null, "interfaces": null, "enumValues": null, "possibleTypes": null},
+        {"kind": "SCALAR", "name": "ID", "description": "The ID scalar.", "fields": null, "inputFields": null, "interfaces": null, "enumValues": null, "possibleTypes": null},
+        {"kind": "SCALAR", "name": "String", "description": null, "fields": null, "inputFields": null, "interfaces": null, "enumValues": null, "possibleTypes": null},
+        {"kind": "SCALAR", "name": "Int", "description": null, "fields": null, "inputFields": null, "interfaces": null, "enumValues": null, "possibleTypes": null},
+        {"kind": "SCALAR", "name": "Boolean", "description": null, "fields": null, "inputFields": null, "interfaces": null, "enumValues": null, "possibleTypes": null},
+        {
+          "kind": "OBJECT", "name": "__Schema", "description": null,
+          "fields": [
+            {"name": "description", "description": null, "args": [], "type": {"kind": "SCALAR", "name": "String", "ofType": null}, "isDeprecated": false, "deprecationReason": null}
+          ],
+          "inputFields": null, "interfaces": [], "enumValues": null, "possibleTypes": null
+        }
+      ],
+      "directives": [
+        {"name": "include", "description": null, "locations": ["FIELD", "FRAGMENT_SPREAD", "INLINE_FRAGMENT"], "args": [{"name": "if", "description": null, "type": {"kind": "NON_NULL", "name": null, "ofType": {"kind": "SCALAR", "name": "Boolean", "ofType": null}}, "defaultValue": null}]},
+        {"name": "deprecated", "description": null, "locations": ["FIELD_DEFINITION", "ENUM_VALUE"], "args": [{"name": "reason", "description": null, "type": {"kind": "SCALAR", "name": "String", "ofType": null}, "defaultValue": "\"No longer supported\""}]},
+        {"name": "cacheControl", "description": null, "locations": ["FIELD_DEFINITION", "OBJECT"], "args": [{"name": "maxAge", "description": null, "type": {"kind": "SCALAR", "name": "Int", "ofType": null}, "defaultValue": null}]}
+      ]
+    }
+  }
+}

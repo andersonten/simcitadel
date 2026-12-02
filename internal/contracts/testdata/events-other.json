@@ -1,0 +1,18 @@
+{
+  "asyncapi": "2.4.0",
+  "info": {"title": "Another publisher", "version": "1.0.0"},
+  "channels": {
+    "Journal.Article": {
+      "subscribe": {
+        "message": {
+          "name": "Article-Submitted",
+          "payload": {
+            "type": "object",
+            "required": ["articleId"],
+            "properties": {"articleId": {"type": "string"}}
+          }
+        }
+      }
+    }
+  }
+}

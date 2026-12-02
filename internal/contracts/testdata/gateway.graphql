@@ -1,0 +1,45 @@
+scalar DateTime
+
+enum ArticleStatus {
+  DRAFT
+  SUBMITTED
+  ACCEPTED
+}
+
+interface Node {
+  id: ID!
+}
+
+type Article implements Node {
+  id: ID!
+  title: String!
+  status: ArticleStatus
+  wordCount: Int
+  score: Float
+  open: Boolean
+  submittedAt: DateTime
+  authors: [Author!]!
+  related: [SearchResult]
+}
+
+type Author implements Node {
+  id: ID!
+  name: String
+}
+
+type Journal {
+  id: ID!
+  name: String!
+}
+
+union SearchResult = Article | Journal
+
+type Query {
+  article(id: ID!): Article
+  node(id: ID!): Node
+  search(text: String!): [SearchResult!]!
+}
+
+type Mutation {
+  submitArticle(id: ID!): Article
+}
