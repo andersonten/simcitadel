@@ -67,11 +67,16 @@ spec:
             # The broker opens a log file at boot and fails on a read-only path.
             - name: logs
               mountPath: /var/log/rabbitmq
+          # Each probe starts a second Erlang VM for the CLI. Under the CPU
+          # limit that takes more than the default timeout of 1 s, and the
+          # kubelet then restarts a healthy broker. The compose healthcheck
+          # uses the same 10 s.
           livenessProbe:
             exec:
               command: ["rabbitmq-diagnostics", "-q", "check_port_connectivity"]
             initialDelaySeconds: 30
             periodSeconds: 10
+            timeoutSeconds: 10
           readinessProbe:
             # check_running waits for the broker to accept definitions, which
             # check_port_connectivity alone does not guarantee.
@@ -79,6 +84,7 @@ spec:
               command: ["rabbitmq-diagnostics", "-q", "check_running"]
             initialDelaySeconds: 15
             periodSeconds: 5
+            timeoutSeconds: 10
       volumes:
         - name: data
           emptyDir: {}
