@@ -184,9 +184,13 @@ Run `citadel <command> -help` for the full flag surface of each command.
 | 1    | An assertion failed, which is a finding about the application |
 | 2    | A scenario or a configuration file is invalid               |
 | 3    | The environment failed, so the result says nothing about the app |
-| 4    | Another run holds the environment lock                      |
-| 5    | The run was cancelled                                       |
+| 4    | The run exceeded its `--timeout`                            |
+| 5    | Another run holds the environment lock                      |
 | 6    | An internal error in Citadel                                |
+
+The codes are a stable interface. `docs/sdd.md` section 4.4 defines them, and
+`internal/runner/exitcode.go` implements them. A cancelled run has no code of
+its own.
 
 ## Project layout
 
