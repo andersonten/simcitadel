@@ -363,6 +363,13 @@ as exit 5 with the message "another run holds the lock on environment `<name>`".
 The lock releases when the connection closes, including when the process is
 killed, which is the property a lockfile does not have.
 
+The broker deletes the exclusive queue some time after the owner connection
+closes. A run that starts at once after another run ends can therefore see a
+lock that nobody holds. The declare retries `RESOURCE_LOCKED` every 100 ms for
+a grace window of 3 s, and reports exit 5 only after the window closes. A real
+run holds the lock for the length of a scenario, so the window does not hide
+one.
+
 **[SDD decision]** Chosen over a lockfile (wrong scope — the environment is
 shared, the filesystem is not), over a lock table in the app database (writes to
 the system under test), and over a lock endpoint on the capture service (needs

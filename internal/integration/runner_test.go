@@ -59,17 +59,63 @@ func TestLock_ReleasedByFirstRun_IsReacquirable(t *testing.T) {
 		t.Fatalf("Release returned error: %v", err)
 	}
 
-	// The broker removes an auto-delete exclusive queue asynchronously.
-	var second *runner.Lock
-	waitFor(t, "the released lock can be acquired again", func() bool {
-		second, err = runner.AcquireLock(ctx, amqpURL, "local")
-		return err == nil
-	})
-	t.Cleanup(func() {
-		if second != nil {
-			_ = second.Release()
+	second, err := runner.AcquireLock(ctx, amqpURL, "local")
+	if err != nil {
+		t.Fatalf("AcquireLock after Release returned error: %v", err)
+	}
+	if err := second.Release(); err != nil {
+		t.Fatalf("second Release returned error: %v", err)
+	}
+}
+
+// TestLock_ReleasedDuringAcquire_IsAcquired holds the window between a release
+// and the broker deleting the exclusive queue. A lock that frees inside the
+// grace window is a free lock, not a held one.
+func TestLock_ReleasedDuringAcquire_IsAcquired(t *testing.T) {
+	amqpURL := startRabbit(t)
+	ctx := context.Background()
+
+	first, err := runner.AcquireLock(ctx, amqpURL, "local")
+	if err != nil {
+		t.Fatalf("first AcquireLock returned error: %v", err)
+	}
+
+	released := make(chan error, 1)
+	go func() {
+		time.Sleep(500 * time.Millisecond)
+		released <- first.Release()
+	}()
+
+	second, err := runner.AcquireLock(ctx, amqpURL, "local")
+	if releaseErr := <-released; releaseErr != nil {
+		t.Fatalf("first Release returned error: %v", releaseErr)
+	}
+	if err != nil {
+		t.Fatalf("AcquireLock while the first run released the lock returned error: %v", err)
+	}
+	if err := second.Release(); err != nil {
+		t.Fatalf("second Release returned error: %v", err)
+	}
+}
+
+// TestLock_ReacquiredAtOnceAfterRelease_NeverReportsHeld holds the case of two
+// runs back to back, as a pipeline runs them. The broker deletes an exclusive
+// queue some time after its connection closes, so the second run can see a lock
+// that nobody holds.
+func TestLock_ReacquiredAtOnceAfterRelease_NeverReportsHeld(t *testing.T) {
+	amqpURL := startRabbit(t)
+	ctx := context.Background()
+
+	const cycles = 50
+	for cycle := 1; cycle <= cycles; cycle++ {
+		lock, err := runner.AcquireLock(ctx, amqpURL, "local")
+		if err != nil {
+			t.Fatalf("cycle %d of %d: AcquireLock returned error: %v", cycle, cycles, err)
 		}
-	})
+		if err := lock.Release(); err != nil {
+			t.Fatalf("cycle %d of %d: Release returned error: %v", cycle, cycles, err)
+		}
+	}
 }
 
 // SDD 14.2: A step that cannot reach its target exits 3, not 1.

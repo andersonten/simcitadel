@@ -3,6 +3,7 @@ package runner
 import (
 	"context"
 	"fmt"
+	"time"
 
 	citadelamqp "github.com/andersonten/simcitadel/internal/amqp"
 	amqpdriver "github.com/rabbitmq/amqp091-go"
@@ -28,12 +29,47 @@ func AcquireLock(ctx context.Context, amqpURL, environment string) (*Lock, error
 		return nil, &EnvironmentError{Msg: fmt.Sprintf("connect to broker for lock: %v", err)}
 	}
 
+	// The broker deletes an exclusive queue some time after the connection that
+	// owns it closes. Without the grace window, a run that starts at once after
+	// another run ends sees a lock that nobody holds and exits 5.
+	deadline := time.Now().Add(lockReleaseGrace)
+	for {
+		ch, err := declareLockQueue(conn)
+		if err == nil {
+			return &Lock{conn: conn, ch: ch}, nil
+		}
+		if !isResourceLocked(err) {
+			_ = conn.Close()
+			return nil, &EnvironmentError{Msg: fmt.Sprintf("declare lock queue: %v", err)}
+		}
+		if time.Now().After(deadline) {
+			_ = conn.Close()
+			return nil, &LockHeldError{Msg: fmt.Sprintf("another run holds the lock on environment %q", environment)}
+		}
+		select {
+		case <-ctx.Done():
+			_ = conn.Close()
+			return nil, &EnvironmentError{Msg: fmt.Sprintf("acquire lock: %v", ctx.Err())}
+		case <-time.After(lockRetryInterval):
+		}
+	}
+}
+
+// lockReleaseGrace bounds how long a held lock can take to free before the run
+// reports it as held. A real run holds the lock for the length of a scenario,
+// which is far longer.
+const lockReleaseGrace = 3 * time.Second
+
+// lockRetryInterval is the pause between two declares inside the grace window.
+const lockRetryInterval = 100 * time.Millisecond
+
+// declareLockQueue declares the lock queue on a new channel. A failed declare
+// closes the channel on the broker side, so each attempt needs its own.
+func declareLockQueue(conn *citadelamqp.Conn) (*amqpdriver.Channel, error) {
 	ch, err := conn.Channel()
 	if err != nil {
-		_ = conn.Close()
-		return nil, &EnvironmentError{Msg: fmt.Sprintf("open channel for lock: %v", err)}
+		return nil, fmt.Errorf("open channel for lock: %w", err)
 	}
-
 	_, err = ch.QueueDeclare(
 		citadelamqp.LockQueueName(),
 		false, // non-durable
@@ -44,14 +80,9 @@ func AcquireLock(ctx context.Context, amqpURL, environment string) (*Lock, error
 	)
 	if err != nil {
 		_ = ch.Close()
-		_ = conn.Close()
-		if isResourceLocked(err) {
-			return nil, &LockHeldError{Msg: fmt.Sprintf("another run holds the lock on environment %q", environment)}
-		}
-		return nil, &EnvironmentError{Msg: fmt.Sprintf("declare lock queue: %v", err)}
+		return nil, err
 	}
-
-	return &Lock{conn: conn, ch: ch}, nil
+	return ch, nil
 }
 
 // Release closes the lock connection, which releases the exclusive queue.
