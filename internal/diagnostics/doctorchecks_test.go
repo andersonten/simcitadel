@@ -97,12 +97,12 @@ func authenticatedManagementAPI(t *testing.T, policies, queues, exchanges string
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		switch r.URL.Path {
-		case "/api/policies":
+		switch r.URL.EscapedPath() {
+		case "/api/policies/%2F":
 			fmt.Fprint(w, policies)
-		case "/api/queues":
+		case "/api/queues/%2F":
 			fmt.Fprint(w, queues)
-		case "/api/exchanges":
+		case "/api/exchanges/%2F":
 			fmt.Fprint(w, exchanges)
 		default:
 			w.WriteHeader(http.StatusNotFound)
@@ -121,7 +121,7 @@ func authenticatedManagementAPI(t *testing.T, policies, queues, exchanges string
 // its remediation tells the developer to apply a policy that already exists.
 func TestCheckAlternateExchange_BrokerNeedsCredentials_ReadsThemFromTheAMQPURL(t *testing.T) {
 	srv := authenticatedManagementAPI(t,
-		`[{"name":"citadel-alternate-exchange","vhost":"/","pattern":"^(public|private)\\."}]`,
+		`[{"name":"citadel-alternate-exchange","vhost":"/","pattern":"^(public|private)\\.","definition":{"alternate-exchange":"citadel.unroutable.ae"}}]`,
 		`[]`, `[]`)
 
 	got := checkAlternateExchange(context.Background(), brokerConfig(srv.URL))
@@ -386,7 +386,7 @@ func TestCheckAlternateExchange_ManagementURLHoldsAPassword_DoesNotPrintIt(t *te
 func TestJSONShapes_Fixtures_AreValidJSON(t *testing.T) {
 	fixtures := []string{
 		`{"status":"DOWN","checks":[{"name":"debezium","status":"UP"}]}`,
-		`[{"name":"citadel-alternate-exchange","vhost":"/","pattern":"^(public|private)\\."}]`,
+		`[{"name":"citadel-alternate-exchange","vhost":"/","pattern":"^(public|private)\\.","definition":{"alternate-exchange":"citadel.unroutable.ae"}}]`,
 	}
 	for _, fixture := range fixtures {
 		var parsed any

@@ -31,7 +31,7 @@ func TestBindingManagerStatus_BeforeStart_ReportsPendingForEveryExchange(t *test
 		{Name: "public.orchestration-engine.Task.v1", Declare: "passive"},
 	}
 
-	bm := NewBindingManager(nil, exchanges, 10, time.Second)
+	bm := NewBindingManager(nil, "citadel.", exchanges, 10, time.Second)
 
 	status := bm.Status()
 	for _, ec := range exchanges {
@@ -49,7 +49,7 @@ func TestBindingManagerStatus_BeforeStart_ReportsPendingForEveryExchange(t *test
 // TestHealth_BeforeStart_AnswersServiceUnavailable is the consequence of the
 // test above, at the endpoint a container health check and preflight both read.
 func TestHealth_BeforeStart_AnswersServiceUnavailable(t *testing.T) {
-	bm := NewBindingManager(nil, []ExchangeConfig{
+	bm := NewBindingManager(nil, "citadel.", []ExchangeConfig{
 		{Name: "public.orchestration-engine.Manuscript.v1", Declare: "own"},
 	}, 10, time.Second)
 
@@ -70,7 +70,7 @@ func TestHealth_BeforeStart_AnswersServiceUnavailable(t *testing.T) {
 func TestConsumeMessages_DeliveryChannelCloses_ReportsTheExchangeFailed(t *testing.T) {
 	const exchange = "public.orchestration-engine.Manuscript.v1"
 
-	bm := NewBindingManager(nil, []ExchangeConfig{{Name: exchange, Declare: "own"}}, 10, time.Second)
+	bm := NewBindingManager(nil, "citadel.", []ExchangeConfig{{Name: exchange, Declare: "own"}}, 10, time.Second)
 	bm.setStatus(exchange, exchangeStateBound)
 
 	deliveries := make(chan amqpdriver.Delivery)
@@ -153,7 +153,7 @@ func TestFilterMatch_HeaderSelectorWithAnEmptyValue_RejectsAMessageWithoutTheHea
 func TestConsumeMessages_ContextCancelled_LeavesTheStatusAlone(t *testing.T) {
 	const exchange = "public.orchestration-engine.Task.v1"
 
-	bm := NewBindingManager(nil, []ExchangeConfig{{Name: exchange, Declare: "own"}}, 10, time.Second)
+	bm := NewBindingManager(nil, "citadel.", []ExchangeConfig{{Name: exchange, Declare: "own"}}, 10, time.Second)
 	bm.setStatus(exchange, exchangeStateBound)
 
 	ctx, cancel := context.WithCancel(context.Background())

@@ -4,6 +4,12 @@ global:
 
 owner: ""
 
+# The Citadel names of SDD section 7.2. The prefix must equal
+# environment.namePrefix in citadel.yaml. Two environments on one vhost must
+# use two different prefixes.
+environment:
+  namePrefix: "citadel."
+
 wiremock:
   image:
     repository: wiremock/wiremock
@@ -35,6 +41,10 @@ rabbitmq:
   auth:
     username: citadel
     password: citadel
+  # The vhost of this environment. The chart writes it into the path of the
+  # AMQP URL, and the hook Job creates it when it is not "/". A vhost must not
+  # contain a space or a plus sign.
+  vhost: "/"
   # The image declares no USER. The rabbitmq account in the image is 999:999.
   podSecurityContext:
     runAsUser: 999
@@ -51,6 +61,12 @@ rabbitmq:
 # The hook Job of SDD 7.4 imports the Citadel topology and applies the
 # alternate-exchange policy through the management API.
 aePolicy:
+  # The policy sends an unroutable message to <namePrefix>unroutable.ae. On a
+  # vhost that other environments share, give each environment its own name
+  # and a pattern that matches only its exchanges.
+  name: citadel-alternate-exchange
+  pattern: '^(public|private)\.'
+  priority: 0
   image:
     repository: curlimages/curl
     tag: "8.12.1"

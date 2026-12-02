@@ -17,6 +17,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	citadelamqp "github.com/andersonten/simcitadel/internal/amqp"
 	"github.com/andersonten/simcitadel/internal/config"
 	"github.com/andersonten/simcitadel/internal/db"
 )
@@ -102,6 +103,7 @@ func RunDoctor(ctx context.Context, cfg *config.CitadelConfig) []CheckResult {
 	results = append(results, checkTargets(ctx, cfg)...)
 	results = append(results, checkAppReadiness(ctx, cfg))
 	results = append(results, checkAlternateExchange(ctx, cfg))
+	results = append(results, checkResetScope(ctx, cfg))
 	results = append(results, checkHydraToken(ctx, cfg))
 	results = append(results, checkSpyQueues(ctx, cfg))
 	results = append(results, checkDebeziumConnector(ctx, cfg))
@@ -398,12 +400,14 @@ func checkAlternateExchange(ctx context.Context, cfg *config.CitadelConfig) Chec
 		}
 	}
 
-	policiesURL := RedactString(managementAddress(cfg.Targets.RabbitMQ, "/api/policies"))
+	vhost := cfg.Targets.RabbitMQ.VHost()
+	policiesPath := vhostPath("policies", vhost)
+	policiesURL := RedactString(managementAddress(cfg.Targets.RabbitMQ, policiesPath))
 
 	checkCtx, cancel := context.WithTimeout(ctx, checkTimeout)
 	defer cancel()
 
-	req, err := managementRequest(checkCtx, cfg.Targets.RabbitMQ, "/api/policies")
+	req, err := managementRequest(checkCtx, cfg.Targets.RabbitMQ, policiesPath)
 	if err != nil {
 		return CheckResult{
 			Name:        name,
@@ -453,23 +457,85 @@ func checkAlternateExchange(ctx context.Context, cfg *config.CitadelConfig) Chec
 		}
 	}
 
+	// The chart lets the policy name vary, so the check finds the policy by the
+	// alternate exchange it names. A policy that names the alternate exchange of
+	// another environment on the same vhost does not count.
+	prefix := cfg.Environment.NamePrefixOrDefault()
+	exchange := citadelamqp.UnroutableExchangeName(prefix)
 	for _, p := range policies {
-		policyName, _ := p["name"].(string)
-		if policyName == "citadel-alternate-exchange" {
+		definition, _ := p["definition"].(map[string]any)
+		if target, _ := definition["alternate-exchange"].(string); target == exchange {
+			policyName, _ := p["name"].(string)
 			return CheckResult{
 				Name:    name,
 				Status:  statusPass,
-				Message: "Policy citadel-alternate-exchange exists.",
+				Message: fmt.Sprintf("Policy %s in vhost %s sets the alternate exchange %s.", policyName, vhost, exchange),
 			}
 		}
 	}
 
+	policyName := strings.TrimSuffix(prefix, ".") + "-alternate-exchange"
+	policyBody := fmt.Sprintf(`{"pattern":"^(public|private)\\.","apply-to":"exchanges","priority":0,"definition":{"alternate-exchange":%q}}`, exchange)
 	return CheckResult{
-		Name:        name,
-		Status:      statusFail,
-		Message:     "Policy citadel-alternate-exchange not found, so an unroutable message disappears silently.",
-		Remediation: `Apply the policy with PUT /api/policies/%2F/citadel-alternate-exchange and the body {"pattern":"^(public|private)\\.","apply-to":"exchanges","priority":0,"definition":{"alternate-exchange":"citadel.unroutable.ae"}}.`,
+		Name:    name,
+		Status:  statusFail,
+		Message: fmt.Sprintf("No policy in vhost %s sets the alternate exchange %s, so an unroutable message disappears silently.", vhost, exchange),
+		Remediation: fmt.Sprintf("Apply the policy with PUT %s and the body %s. "+
+			"On a vhost that other environments share, narrow the pattern to the exchanges of this environment.",
+			vhostPath("policies", vhost)+"/"+url.PathEscape(policyName), policyBody),
 	}
+}
+
+// vhostPath returns the management API path of one collection in a vhost. An
+// unscoped path such as /api/queues lists the objects of every vhost, so every
+// check that judges one environment reads a scoped path.
+func vhostPath(collection, vhost string) string {
+	return "/api/" + collection + "/" + url.PathEscape(vhost)
+}
+
+// checkResetScope reports the vhost and every queue that the reset of SDD
+// section 4.9 purges, so a developer sees what a run empties before the first
+// run. The scope rule is the one internal/runner applies.
+func checkResetScope(ctx context.Context, cfg *config.CitadelConfig) CheckResult {
+	const name = "reset-scope"
+	if cfg == nil || cfg.Targets.RabbitMQ == nil || cfg.Targets.RabbitMQ.ManagementURL == "" {
+		return CheckResult{Name: name, Status: statusSkip, Message: "RabbitMQ management URL is not configured."}
+	}
+
+	checkCtx, cancel := context.WithTimeout(ctx, checkTimeout)
+	defer cancel()
+
+	vhost := cfg.Targets.RabbitMQ.VHost()
+	queues, err := managementNames(checkCtx, cfg.Targets.RabbitMQ, vhostPath("queues", vhost))
+	if err != nil {
+		return CheckResult{Name: name, Status: statusFail, Message: fmt.Sprintf("Cannot read the RabbitMQ queues of vhost %s: %s", vhost, err), Remediation: managementAccessRemediation}
+	}
+
+	scope := citadelamqp.ResetScope{
+		NamePrefix:  cfg.Environment.NamePrefixOrDefault(),
+		QueuePrefix: cfg.Reset.QueuePrefix,
+	}
+	var purged []string
+	for _, queue := range queues {
+		if scope.Purges(queue) {
+			purged = append(purged, queue)
+		}
+	}
+	sort.Strings(purged)
+
+	var message strings.Builder
+	if len(purged) == 0 {
+		fmt.Fprintf(&message, "The reset purges no queue in vhost %s.", vhost)
+	} else {
+		fmt.Fprintf(&message, "The reset purges %d queue(s) in vhost %s: %s.", len(purged), vhost, strings.Join(purged, ", "))
+	}
+	if kept := len(queues) - len(purged); kept > 0 {
+		fmt.Fprintf(&message, " %d other queue(s) in the vhost keep their messages.", kept)
+	}
+	if scope.QueuePrefix == "" {
+		message.WriteString(" reset.queuePrefix is empty, so the reset purges every queue of the vhost. Set it if other environments share this vhost.")
+	}
+	return CheckResult{Name: name, Status: statusPass, Message: message.String()}
 }
 
 // tokenResponse models the OAuth2 client-credentials response of Hydra.
@@ -1232,11 +1298,12 @@ func checkAutoCreateRoutingKeyQueues(ctx context.Context, cfg *config.CitadelCon
 	checkCtx, cancel := context.WithTimeout(ctx, checkTimeout)
 	defer cancel()
 
-	queues, err := managementNames(checkCtx, cfg.Targets.RabbitMQ, "/api/queues")
+	vhost := cfg.Targets.RabbitMQ.VHost()
+	queues, err := managementNames(checkCtx, cfg.Targets.RabbitMQ, vhostPath("queues", vhost))
 	if err != nil {
 		return CheckResult{Name: name, Status: statusFail, Message: fmt.Sprintf("Cannot read the RabbitMQ queues: %s", err), Remediation: managementAccessRemediation}
 	}
-	exchanges, err := managementNames(checkCtx, cfg.Targets.RabbitMQ, "/api/exchanges")
+	exchanges, err := managementNames(checkCtx, cfg.Targets.RabbitMQ, vhostPath("exchanges", vhost))
 	if err != nil {
 		return CheckResult{Name: name, Status: statusFail, Message: fmt.Sprintf("Cannot read the RabbitMQ exchanges: %s", err), Remediation: managementAccessRemediation}
 	}

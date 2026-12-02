@@ -112,7 +112,7 @@ func TestCheckUnroutableDepth_Failure_NamesTheExchangeAndRoutingKey(t *testing.T
 	}))
 	t.Cleanup(srv.Close)
 
-	err := checkUnroutableDepth(context.Background(), mgmtTarget(srv.URL), srv.Client())
+	err := checkUnroutableDepth(context.Background(), mgmtTarget(srv.URL), config.DefaultNamePrefix, srv.Client())
 	if err == nil {
 		t.Fatal("a non-empty unroutable queue did not fail the run")
 	}
@@ -135,7 +135,7 @@ func TestCheckUnroutableDepth_ManagementAPIError_FailsTheRun(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 
-	err := checkUnroutableDepth(context.Background(), mgmtTarget(srv.URL), srv.Client())
+	err := checkUnroutableDepth(context.Background(), mgmtTarget(srv.URL), config.DefaultNamePrefix, srv.Client())
 	if err == nil {
 		t.Error("the unroutable check passed although the management API returned 500")
 	}
@@ -291,7 +291,7 @@ func newUnroutableManagement(t *testing.T, depth int, messages string) *unroutab
 	mux.HandleFunc("/api/overview", func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte(`{}`))
 	})
-	mux.HandleFunc("/api/queues", func(w http.ResponseWriter, _ *http.Request) {
+	mux.HandleFunc("/api/queues/%2F", func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte(`[]`))
 	})
 	mux.HandleFunc("/api/queues/%2F/citadel.lock", func(w http.ResponseWriter, _ *http.Request) {
@@ -339,7 +339,7 @@ const unroutableSample = `[
 func TestCheckUnroutableDepth_NonEmptyQueue_NamesEachExchangeAndRoutingKey(t *testing.T) {
 	mgmt := newUnroutableManagement(t, 2, unroutableSample)
 
-	err := checkUnroutableDepth(context.Background(), mgmtTarget(mgmt.server.URL), mgmt.server.Client())
+	err := checkUnroutableDepth(context.Background(), mgmtTarget(mgmt.server.URL), config.DefaultNamePrefix, mgmt.server.Client())
 	if err == nil {
 		t.Fatal("a non-empty unroutable queue did not fail the run")
 	}
@@ -375,7 +375,7 @@ func TestCheckUnroutableDepth_QueueAbsent_FailsTheRun(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 
-	err := checkUnroutableDepth(context.Background(), mgmtTarget(srv.URL), srv.Client())
+	err := checkUnroutableDepth(context.Background(), mgmtTarget(srv.URL), config.DefaultNamePrefix, srv.Client())
 	if err == nil {
 		t.Fatal("the unroutable check passed although the queue is not declared")
 	}

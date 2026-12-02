@@ -72,6 +72,40 @@ EVENT_CAPTURE_EXCHANGES takes. SDD section 8.1 defaults the mode to own.
 {{- end }}
 
 {{/*
+The broker vhost of SDD section 7.2. The chart escapes the vhost with
+urlquery, which writes a space as a plus sign. A path keeps a plus sign as it
+is, so the chart refuses both characters.
+*/}}
+{{- define "citadel-stack.vhost" -}}
+{{- $vhost := required "rabbitmq.vhost must not be empty" .Values.rabbitmq.vhost -}}
+{{- if regexMatch "[ +]" $vhost -}}
+{{- fail (printf "rabbitmq.vhost %q must not contain a space or a plus sign" $vhost) -}}
+{{- end -}}
+{{- $vhost -}}
+{{- end }}
+
+{{/*
+The prefix of the queue and exchange names that Citadel owns, per SDD
+section 7.2. It must equal environment.namePrefix in citadel.yaml.
+*/}}
+{{- define "citadel-stack.namePrefix" -}}
+{{- required "environment.namePrefix must not be empty" .Values.environment.namePrefix -}}
+{{- end }}
+
+{{/*
+The AMQP URL of the broker. The default vhost keeps the path "/", and any
+other vhost travels escaped in the path.
+*/}}
+{{- define "citadel-stack.amqpURL" -}}
+{{- $vhost := include "citadel-stack.vhost" . -}}
+{{- $path := "" -}}
+{{- if ne $vhost "/" -}}
+{{- $path = urlquery $vhost -}}
+{{- end -}}
+{{- printf "amqp://%s:%s@%s:5672/%s" .Values.rabbitmq.auth.username .Values.rabbitmq.auth.password (include "citadel-stack.componentName" (dict "root" . "component" "rabbitmq")) $path -}}
+{{- end }}
+
+{{/*
 Image pull secrets from global values.
 */}}
 {{- define "citadel-stack.imagePullSecrets" -}}

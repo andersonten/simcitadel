@@ -367,7 +367,7 @@ func TestSpyQueueConsumerDeath_RealBroker_ReportsExchangeFailed(t *testing.T) {
 	captureConn := dial(t, amqpURL)
 
 	configs := []capture.ExchangeConfig{{Name: exchange, Declare: "passive"}}
-	bm := capture.NewBindingManager(captureConn, configs, 1000, 60*time.Second)
+	bm := capture.NewBindingManager(captureConn, config.DefaultNamePrefix, configs, 1000, 60*time.Second)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
@@ -426,7 +426,7 @@ func TestCaptureHealth_BeforeStart_ReportsExchangesPending(t *testing.T) {
 		{Name: "public.test.HealthPre.v1", Declare: "passive"},
 		{Name: "public.test.HealthPre.v2", Declare: "passive"},
 	}
-	bm := capture.NewBindingManager(nil, configs, 1000, 60*time.Second)
+	bm := capture.NewBindingManager(nil, config.DefaultNamePrefix, configs, 1000, 60*time.Second)
 
 	status := bm.Status()
 	for _, cfg := range configs {

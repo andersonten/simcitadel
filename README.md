@@ -242,6 +242,25 @@ Each relative path resolves against the directory that holds `citadel.yaml`.
 The CLI imports the WireMock pack over the admin API once per run, so a stub
 needs no volume mount and works the same in a cluster.
 
+### Broker scope
+
+The reset purges queues and the run takes a lock on the broker. These keys set
+the part of the broker that belongs to one environment:
+
+| Key                                | Default    | Effect                                                     |
+|------------------------------------|------------|------------------------------------------------------------|
+| path of `targets.rabbitmq.amqpUrl` | `/`        | The vhost of every management call                         |
+| `environment.namePrefix`           | `citadel.` | The prefix of the lock, unroutable, and spy names          |
+| `reset.queuePrefix`                | none       | When set, the reset purges only these and the Citadel queues |
+
+The path of `amqpUrl` gives the vhost. An empty path or `/` gives the default
+vhost. The path `/team%2Fa` gives the vhost `team/a`.
+
+Give each environment its own vhost. If environments must share a vhost, give
+each one its own `environment.namePrefix` and its own `reset.queuePrefix`. Set
+`EVENT_CAPTURE_NAME_PREFIX` on the capture service to the same prefix. Run
+`citadel doctor` to see the queues that the reset purges.
+
 ## Scenario file format
 
 A scenario is a YAML file with these sections:

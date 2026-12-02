@@ -80,7 +80,7 @@ func newLifecycleEnv(t *testing.T) *lifecycleEnv {
 	mux.HandleFunc("/api/overview", func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`{}`))
 	})
-	mux.HandleFunc("/api/queues", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/api/queues/%2F", func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`[]`))
 	})
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
@@ -117,7 +117,7 @@ func (e *lifecycleEnv) config() *config.CitadelConfig {
 func stubLock(t *testing.T) {
 	t.Helper()
 	orig := acquireLock
-	acquireLock = func(ctx context.Context, amqpURL, environment string) (*Lock, error) {
+	acquireLock = func(ctx context.Context, amqpURL, namePrefix, environment string) (*Lock, error) {
 		return &Lock{}, nil
 	}
 	t.Cleanup(func() { acquireLock = orig })

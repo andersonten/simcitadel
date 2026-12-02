@@ -1022,9 +1022,9 @@ func TestInboxTableResult_TableInAnotherSchema_Fails(t *testing.T) {
 func TestRunDoctor_EveryRowOfSection123_HasExactlyOneResult(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
-		case strings.HasSuffix(r.URL.Path, "/api/policies"):
-			fmt.Fprint(w, `[{"name":"citadel-alternate-exchange"}]`)
-		case strings.HasSuffix(r.URL.Path, "/api/queues"), strings.HasSuffix(r.URL.Path, "/api/exchanges"):
+		case r.URL.EscapedPath() == "/api/policies/%2F":
+			fmt.Fprint(w, `[{"name":"citadel-alternate-exchange","definition":{"alternate-exchange":"citadel.unroutable.ae"}}]`)
+		case r.URL.EscapedPath() == "/api/queues/%2F", r.URL.EscapedPath() == "/api/exchanges/%2F":
 			fmt.Fprint(w, `[]`)
 		case strings.HasSuffix(r.URL.Path, "/q/health"):
 			fmt.Fprint(w, `{"status":"UP","checks":[{"name":"debezium","status":"UP"}]}`)
@@ -1070,6 +1070,7 @@ func TestRunDoctor_EveryRowOfSection123_HasExactlyOneResult(t *testing.T) {
 		{"Hydra token acquires", "hydra-token"},
 		{"Spy queues bound", "spy-queues-bound"},
 		{"Alternate-exchange policy present", "alternate-exchange-policy"},
+		{"Queues the reset purges", "reset-scope"},
 		{"Debezium connector RUNNING", "debezium-connector-running"},
 		{"Debezium image tag matches the devops template", "debezium-image-tag"},
 		{"Heartbeat disabled", "heartbeat-disabled"},

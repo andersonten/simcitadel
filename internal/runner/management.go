@@ -19,8 +19,14 @@ import (
 // targets.rabbitmq.amqpUrl and gives managementUrl a bare address, so a caller
 // that sends the address alone reaches no real broker. Every management call in
 // this package goes through this type for that reason.
+//
+// The vhost is the one that amqpUrl names. Every path below carries it, because
+// an unscoped list such as GET /api/queues returns the objects of every vhost on
+// the broker, and a reset that acts on that list empties the queues of other
+// environments.
 type management struct {
 	base     string
+	vhost    string
 	user     string
 	password string
 	hasAuth  bool
@@ -28,10 +34,11 @@ type management struct {
 
 // managementFor builds the management endpoint of a configured broker.
 func managementFor(target *config.RabbitMQTarget) management {
-	m := management{}
+	m := management{vhost: config.DefaultVHost}
 	if target == nil {
 		return m
 	}
+	m.vhost = target.VHost()
 	m.user, m.password, m.hasAuth = target.ManagementAuth()
 
 	// The credential travels in the Authorization header alone. Removing it
@@ -49,6 +56,26 @@ func managementFor(target *config.RabbitMQTarget) management {
 // address joins the base address and one API path.
 func (m management) address(path string) string {
 	return m.base + path
+}
+
+// queuesPath returns the path that lists the queues of the vhost.
+func (m management) queuesPath() string {
+	return "/api/queues/" + url.PathEscape(m.vhost)
+}
+
+// queuePath returns the path of one queue in the vhost, followed by any
+// further segments such as "contents" or "get".
+func (m management) queuePath(queue string, segments ...string) string {
+	path := m.queuesPath() + "/" + url.PathEscape(queue)
+	for _, segment := range segments {
+		path += "/" + segment
+	}
+	return path
+}
+
+// exchangesPath returns the path that lists the exchanges of the vhost.
+func (m management) exchangesPath() string {
+	return "/api/exchanges/" + url.PathEscape(m.vhost)
 }
 
 // request builds one management API request with its credentials applied.

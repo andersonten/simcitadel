@@ -20,10 +20,11 @@ type Lock struct {
 // without a broker. Production never reassigns it.
 var acquireLock = AcquireLock
 
-// AcquireLock attempts to declare the exclusive lock queue on the broker.
-// AcquireLock returns a LockHeldError if another client holds the lock, and
-// names the environment in the message as SDD section 4.8 requires.
-func AcquireLock(ctx context.Context, amqpURL, environment string) (*Lock, error) {
+// AcquireLock attempts to declare the exclusive lock queue on the broker. The
+// queue name carries namePrefix, so two environments that share a vhost hold
+// two locks. AcquireLock returns a LockHeldError if another client holds the
+// lock, and names the environment in the message as SDD section 4.8 requires.
+func AcquireLock(ctx context.Context, amqpURL, namePrefix, environment string) (*Lock, error) {
 	conn, err := citadelamqp.Dial(ctx, amqpURL)
 	if err != nil {
 		return nil, &EnvironmentError{Msg: fmt.Sprintf("connect to broker for lock: %v", err)}
@@ -34,7 +35,7 @@ func AcquireLock(ctx context.Context, amqpURL, environment string) (*Lock, error
 	// another run ends sees a lock that nobody holds and exits 5.
 	deadline := time.Now().Add(lockReleaseGrace)
 	for {
-		ch, err := declareLockQueue(conn)
+		ch, err := declareLockQueue(conn, citadelamqp.LockQueueName(namePrefix))
 		if err == nil {
 			return &Lock{conn: conn, ch: ch}, nil
 		}
@@ -65,13 +66,13 @@ const lockRetryInterval = 100 * time.Millisecond
 
 // declareLockQueue declares the lock queue on a new channel. A failed declare
 // closes the channel on the broker side, so each attempt needs its own.
-func declareLockQueue(conn *citadelamqp.Conn) (*amqpdriver.Channel, error) {
+func declareLockQueue(conn *citadelamqp.Conn, name string) (*amqpdriver.Channel, error) {
 	ch, err := conn.Channel()
 	if err != nil {
 		return nil, fmt.Errorf("open channel for lock: %w", err)
 	}
 	_, err = ch.QueueDeclare(
-		citadelamqp.LockQueueName(),
+		name,
 		false, // non-durable
 		true,  // auto-delete
 		true,  // exclusive

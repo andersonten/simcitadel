@@ -27,7 +27,7 @@ func managementServer(t *testing.T, queues string) *httptest.Server {
 	mux.HandleFunc("/api/queues/%2F/citadel.unroutable", func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`{"messages":0}`))
 	})
-	mux.HandleFunc("/api/queues", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/api/queues/%2F", func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(queues))
 	})
 	srv := httptest.NewServer(mux)

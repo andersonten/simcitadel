@@ -20,13 +20,13 @@ func TestLock_HeldByAnotherRun_ExitsWith5(t *testing.T) {
 	amqpURL := startRabbit(t)
 	ctx := context.Background()
 
-	first, err := runner.AcquireLock(ctx, amqpURL, "local")
+	first, err := runner.AcquireLock(ctx, amqpURL, config.DefaultNamePrefix, "local")
 	if err != nil {
 		t.Fatalf("first AcquireLock returned error: %v", err)
 	}
 	t.Cleanup(func() { _ = first.Release() })
 
-	_, err = runner.AcquireLock(ctx, amqpURL, "local")
+	_, err = runner.AcquireLock(ctx, amqpURL, config.DefaultNamePrefix, "local")
 	if err == nil {
 		t.Fatal("second AcquireLock succeeded while the lock was held, want an error")
 	}
@@ -51,7 +51,7 @@ func TestLock_ReleasedByFirstRun_IsReacquirable(t *testing.T) {
 	amqpURL := startRabbit(t)
 	ctx := context.Background()
 
-	first, err := runner.AcquireLock(ctx, amqpURL, "local")
+	first, err := runner.AcquireLock(ctx, amqpURL, config.DefaultNamePrefix, "local")
 	if err != nil {
 		t.Fatalf("first AcquireLock returned error: %v", err)
 	}
@@ -59,7 +59,7 @@ func TestLock_ReleasedByFirstRun_IsReacquirable(t *testing.T) {
 		t.Fatalf("Release returned error: %v", err)
 	}
 
-	second, err := runner.AcquireLock(ctx, amqpURL, "local")
+	second, err := runner.AcquireLock(ctx, amqpURL, config.DefaultNamePrefix, "local")
 	if err != nil {
 		t.Fatalf("AcquireLock after Release returned error: %v", err)
 	}
@@ -75,7 +75,7 @@ func TestLock_ReleasedDuringAcquire_IsAcquired(t *testing.T) {
 	amqpURL := startRabbit(t)
 	ctx := context.Background()
 
-	first, err := runner.AcquireLock(ctx, amqpURL, "local")
+	first, err := runner.AcquireLock(ctx, amqpURL, config.DefaultNamePrefix, "local")
 	if err != nil {
 		t.Fatalf("first AcquireLock returned error: %v", err)
 	}
@@ -86,7 +86,7 @@ func TestLock_ReleasedDuringAcquire_IsAcquired(t *testing.T) {
 		released <- first.Release()
 	}()
 
-	second, err := runner.AcquireLock(ctx, amqpURL, "local")
+	second, err := runner.AcquireLock(ctx, amqpURL, config.DefaultNamePrefix, "local")
 	if releaseErr := <-released; releaseErr != nil {
 		t.Fatalf("first Release returned error: %v", releaseErr)
 	}
@@ -108,7 +108,7 @@ func TestLock_ReacquiredAtOnceAfterRelease_NeverReportsHeld(t *testing.T) {
 
 	const cycles = 50
 	for cycle := 1; cycle <= cycles; cycle++ {
-		lock, err := runner.AcquireLock(ctx, amqpURL, "local")
+		lock, err := runner.AcquireLock(ctx, amqpURL, config.DefaultNamePrefix, "local")
 		if err != nil {
 			t.Fatalf("cycle %d of %d: AcquireLock returned error: %v", cycle, cycles, err)
 		}

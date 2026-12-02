@@ -62,13 +62,18 @@ func run(logger *slog.Logger) error {
 
 	bindTimeout := config.OptDuration("EVENT_CAPTURE_BIND_TIMEOUT", 120*time.Second)
 
+	// The value must equal environment.namePrefix of the citadel.yaml that runs
+	// against this service, because the reset and the preflight find the spy
+	// queues by that prefix.
+	namePrefix := config.OptString("EVENT_CAPTURE_NAME_PREFIX", config.DefaultNamePrefix)
+
 	conn, err := amqp.Dial(ctx, amqpURL)
 	if err != nil {
 		return err
 	}
 	defer conn.Close()
 
-	bm := capture.NewBindingManager(conn, exchangeConfigs, bufferSize, bindTimeout)
+	bm := capture.NewBindingManager(conn, namePrefix, exchangeConfigs, bufferSize, bindTimeout)
 
 	go func() {
 		if startErr := bm.Start(ctx); startErr != nil {

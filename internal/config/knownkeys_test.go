@@ -57,6 +57,8 @@ func TestKnownNestedKeys_MatchTheStructTags(t *testing.T) {
 		{"defaults", DefaultsConfig{}},
 		{"paths", PathsConfig{}},
 		{"capture", CaptureConfig{}},
+		{"environment", EnvironmentConfig{}},
+		{"reset", ResetConfig{}},
 	}
 
 	for _, tc := range cases {

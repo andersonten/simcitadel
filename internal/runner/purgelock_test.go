@@ -24,12 +24,12 @@ import (
 
 // TestPurgeQueues_TheLockQueue_IsNotPurged proves the exclusion.
 func TestPurgeQueues_TheLockQueue_IsNotPurged(t *testing.T) {
-	lockQueue := citadelamqp.LockQueueName()
+	lockQueue := citadelamqp.LockQueueName(config.DefaultNamePrefix)
 
 	var purged []string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
-		case r.Method == http.MethodGet && r.URL.Path == "/api/queues":
+		case r.Method == http.MethodGet && r.URL.EscapedPath() == "/api/queues/%2F":
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`[
 				{"name":"citadel.spy.public.a.v1","messages":0},

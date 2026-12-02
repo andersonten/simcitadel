@@ -15,6 +15,7 @@ import (
 
 	citadelamqp "github.com/andersonten/simcitadel/internal/amqp"
 	"github.com/andersonten/simcitadel/internal/capture"
+	"github.com/andersonten/simcitadel/internal/config"
 )
 
 // startRabbitWithManagement starts a broker and returns its AMQP URL and the
@@ -106,7 +107,7 @@ func startCaptureOn(t *testing.T, amqpURL string, configs []capture.ExchangeConf
 	}
 	t.Cleanup(func() { _ = conn.Close() })
 
-	bm := capture.NewBindingManager(conn, configs, 100, bindTimeout)
+	bm := capture.NewBindingManager(conn, config.DefaultNamePrefix, configs, 100, bindTimeout)
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	go func() {
@@ -193,7 +194,7 @@ func TestCaptureBinding_ExchangeNeverAppears_LeavesNoChannelBehind(t *testing.T)
 	t.Cleanup(func() { _ = conn.Close() })
 
 	// The bind timeout spans several attempts at the fixed 2s retry interval.
-	bm := capture.NewBindingManager(conn,
+	bm := capture.NewBindingManager(conn, config.DefaultNamePrefix,
 		[]capture.ExchangeConfig{{Name: "public.absent.v1", Declare: "passive"}},
 		100, 7*time.Second)
 

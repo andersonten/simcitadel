@@ -40,10 +40,10 @@ func brokerStub(t *testing.T, user, password string) *httptest.Server {
 		switch {
 		case r.URL.Path == "/api/overview":
 			_, _ = w.Write([]byte(`{"rabbitmq_version":"4.3.4"}`))
-		case r.URL.Path == "/api/queues":
+		case r.URL.EscapedPath() == "/api/queues/%2F":
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`[{"name":"app.inbound","messages":0}]`))
-		case r.URL.Path == "/api/exchanges":
+		case r.URL.EscapedPath() == "/api/exchanges/%2F":
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`[{"name":"public.a.v1"}]`))
 		case strings.HasSuffix(r.URL.EscapedPath(), "/contents"):
@@ -95,7 +95,7 @@ func TestCheckUnroutableDepth_CredentialsOnlyInTheAMQPURL_ReadsTheQueue(t *testi
 	srv := brokerStub(t, "citadel", "citadel")
 	cfg := brokerConfig(srv.URL)
 
-	if err := checkUnroutableDepth(context.Background(), cfg.Targets.RabbitMQ, srv.Client()); err != nil {
+	if err := checkUnroutableDepth(context.Background(), cfg.Targets.RabbitMQ, config.DefaultNamePrefix, srv.Client()); err != nil {
 		t.Errorf("the unroutable depth check reported %v against an empty queue", err)
 	}
 }

@@ -21,6 +21,7 @@ type CitadelConfig struct {
 	Capture     CaptureConfig         `yaml:"capture"`
 	Defaults    DefaultsConfig        `yaml:"defaults"`
 	Paths       PathsConfig           `yaml:"paths"`
+	Reset       ResetConfig           `yaml:"reset"`
 	Kubernetes  *KubernetesConfig     `yaml:"kubernetes"`
 
 	// raw holds the configuration as written, before ${VAR} interpolation.
@@ -34,6 +35,31 @@ type CitadelConfig struct {
 // EnvironmentConfig holds the environment identity.
 type EnvironmentConfig struct {
 	Name string `yaml:"name"`
+
+	// NamePrefix leads the name of every broker object that Citadel owns, per
+	// SDD section 7.2. Two environments on one vhost need different values.
+	NamePrefix string `yaml:"namePrefix"`
+}
+
+// DefaultNamePrefix is the environment.namePrefix of SDD section 5.1 when the
+// configuration sets none.
+const DefaultNamePrefix = "citadel."
+
+// NamePrefixOrDefault returns the configured name prefix, or DefaultNamePrefix
+// when none is set.
+func (e EnvironmentConfig) NamePrefixOrDefault() string {
+	if e.NamePrefix == "" {
+		return DefaultNamePrefix
+	}
+	return e.NamePrefix
+}
+
+// ResetConfig holds the broker scope of the reset of SDD section 4.9.
+type ResetConfig struct {
+	// QueuePrefix limits the purge to the queues whose names start with it,
+	// plus the Citadel-owned queues of the environment. An empty value purges
+	// every queue of the vhost.
+	QueuePrefix string `yaml:"queuePrefix"`
 }
 
 // TargetsConfig holds the address of each target service.
@@ -108,6 +134,29 @@ func (r *RabbitMQTarget) ManagementAuth() (user, password string, ok bool) {
 		return user, password, true
 	}
 	return "", "", false
+}
+
+// DefaultVHost is the vhost of an amqpUrl with no path.
+const DefaultVHost = "/"
+
+// VHost returns the vhost that amqpUrl names, which is the vhost of every
+// management call of SDD section 4.9. An empty path or a bare slash gives the
+// default vhost. Any other path gives its percent-decoded value without the
+// leading slash, which is the rule the AMQP driver applies, so the lock and the
+// reset always address the same vhost.
+func (r *RabbitMQTarget) VHost() string {
+	if r == nil {
+		return DefaultVHost
+	}
+	parsed, err := url.Parse(r.AMQPURL)
+	if err != nil {
+		return DefaultVHost
+	}
+	vhost := strings.TrimPrefix(parsed.Path, "/")
+	if vhost == "" {
+		return DefaultVHost
+	}
+	return vhost
 }
 
 // AppTarget holds the application service address and related paths.
@@ -614,6 +663,7 @@ var knownTopLevelKeys = map[string]bool{
 	"capture":     true,
 	"defaults":    true,
 	"paths":       true,
+	"reset":       true,
 	"kubernetes":  true,
 }
 
@@ -631,7 +681,8 @@ var knownTargetKeys = map[string]bool{
 
 // knownNestedKeys maps a dotted path prefix to the set of accepted keys inside that block.
 var knownNestedKeys = map[string]map[string]bool{
-	"environment":             {"name": true},
+	"environment":             {"name": true, "namePrefix": true},
+	"reset":                   {"queuePrefix": true},
 	"targets.wiremock":        {"url": true, "adminUrl": true},
 	"targets.event-trigger":   {"url": true},
 	"targets.event-capture":   {"url": true},

@@ -409,6 +409,46 @@ kubernetes:
 Run `citadel forward` to open the tunnels before a scenario run. The same
 scenarios, payloads, and stubs work in both local and cluster environments.
 
+### A broker that other environments share
+
+Before every run, the reset purges the queues of the environment. Give each
+environment its own broker or its own vhost, so a reset cannot touch the
+queues of another team. The path of `amqpUrl` names the vhost:
+
+```yaml
+targets:
+  rabbitmq:
+    amqpUrl: "amqp://${RABBITMQ_USER}:${RABBITMQ_PASSWORD}@rabbitmq:5672/team-a"
+```
+
+Set the same vhost in the chart with `--set rabbitmq.vhost=team-a`.
+
+If two environments must share one vhost, give each one its own name prefix
+and its own queue prefix:
+
+```yaml
+environment:
+  name: team-a
+  namePrefix: team-a.citadel.
+reset:
+  queuePrefix: team-a.
+```
+
+The name prefix keeps the lock, the unroutable queue, and the spy queues of
+each environment apart. The queue prefix limits the purge to the queues of the
+application with that prefix and the Citadel queues of the environment.
+
+Set these chart values to the same names:
+
+- `environment.namePrefix` must equal `environment.namePrefix` in
+  `citadel.yaml`.
+- `aePolicy.name` must be different for each environment.
+- `aePolicy.pattern` must match only the exchanges of the environment, for
+  example `^(public|private)\.team-a\.`.
+
+Run `citadel doctor` before the first run. It lists the queues that the reset
+purges and the queues that keep their messages.
+
 ## Checklist for a new team
 
 1. Create `simulation/` with the subdirectories listed above.

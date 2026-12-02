@@ -352,11 +352,16 @@ developer's working kubectl context, which is what they expect anyway. If
 ### 4.8 The environment lock
 
 Decision: one scenario at a time per environment. The lock is an **exclusive,
-auto-delete RabbitMQ queue** named `citadel.lock`.
+auto-delete RabbitMQ queue** named `<namePrefix>lock`, that is `citadel.lock`
+with the default prefix of §7.2.
 
 ```
 queue.declare(name="citadel.lock", exclusive=true, auto_delete=true, durable=false)
 ```
+
+Citadel declares the lock in the vhost of `targets.rabbitmq.amqpUrl`. Two
+environments on one vhost hold two locks when their `environment.namePrefix`
+values are different.
 
 A second client's declare fails with `RESOURCE_LOCKED` (405), which is reported
 as exit 5 with the message "another run holds the lock on environment `<name>`".
@@ -386,8 +391,11 @@ Unconditional, always, before every run. Order matters and is fixed.
 
 1. `POST {wiremock}/__admin/scenarios/reset`
 2. `DELETE {wiremock}/__admin/requests`
-3. Purge every queue in the environment — the app's, the spy queues, the
-   unroutable queue — via the RabbitMQ management API. **Not the lock queue**:
+3. Purge the queues of the environment through the RabbitMQ management API.
+   The scope is the vhost of `targets.rabbitmq.amqpUrl`. Without
+   `reset.queuePrefix`, the reset purges every queue of that vhost. With it,
+   the reset purges the queues with that prefix and the queues that start with
+   `environment.namePrefix`. **Not the lock queue**:
    §4.8 declares it exclusive, so the management API answers 400 for a purge of
    it while a run holds it, and it holds no test data
 4. `DELETE {event-capture}/captured`
@@ -407,6 +415,11 @@ freshly cleared buffer and pollute the run.
 Step 7 exists because "purge returned 200 but a producer is still writing" is a
 real state and it produces a scenario that fails on a message it never sent.
 
+**[SDD decision]** The recommended scope is one vhost per environment. A reset
+then cannot touch the queues of another environment. When environments must
+share a vhost, each environment sets its own `environment.namePrefix` and its
+own `reset.queuePrefix`. The reset then keeps every other queue of the vhost.
+
 **What reset does not do.** It does not reset Debezium, and it cannot. A
 Postgres replication slot lives in the database, so a shadow database that
 survives between runs resumes from its old LSN and never re-snapshots.
@@ -423,7 +436,7 @@ that does not use CDC is not blocked by a broken Debezium.
 | wiremock | `GET /__admin/health` returns 200 |
 | event-trigger | `GET /health` reports `broker: connected` |
 | event-capture | `GET /health` reports every configured spy queue bound |
-| rabbitmq | Management API reachable; the lock queue declared |
+| rabbitmq | Management API reachable; the lock queue declared in the vhost of `amqpUrl` |
 | app | The configured readiness endpoint returns 200, retried to `defaults.appReadyTimeout` (default 60 s) |
 | app-db, upstream-shadow | `SELECT 1` |
 | debezium | `GET /q/health` is `UP` **and** the connector's state is `RUNNING` |
@@ -435,11 +448,12 @@ The last row matters: Debezium reports healthy while a connector has failed
 
 Run after assertions, and they can fail a run that passed every assertion.
 
-- **Unroutable depth.** If `citadel.unroutable` (§7.4) is non-empty, fail and
+- **Unroutable depth.** If `<namePrefix>unroutable` (§7.4) is non-empty, fail and
   list the exchange and routing key of each message. A message nobody could
   route is a broken scenario even if the assertions happened to pass.
 - **Unconsumed depth.** Any app-consumed queue with depth > 0 is reported. A
-  warning by default, an error if `strictUnconsumed: true`.
+  warning by default, an error if `strictUnconsumed: true`. The check reads
+  the same queues that the reset of §4.9 purges, less the Citadel queues.
 - **Envelope conformance.** Every message captured during the run, except on
   exchanges listed in `capture.ignore`, is validated against CloudEvents 1.0 plus
   the event standard's required `version` attribute. A malformed outbound event
@@ -474,6 +488,10 @@ One file per environment. Scenarios never contain an address.
 version: 1
 environment:
   name: local              # Used in queue names, bundle metadata, and lock messages
+  namePrefix: citadel.     # Optional. Prefix of the Citadel queue and exchange names (§7.2)
+
+reset:
+  queuePrefix: team-a.     # Optional. Limits the purge of §4.9 on a shared vhost
 
 targets:
   wiremock:
@@ -548,6 +566,15 @@ kubernetes:              # Only present in the cluster config
 A relative `paths` entry resolves against the directory holding the config file
 and not against the working directory, so a run gives the same answer from
 anywhere.
+
+The path of `targets.rabbitmq.amqpUrl` gives the broker vhost. An empty path or
+`/` gives the default vhost `/`. Any other path gives its percent-decoded value
+without the leading slash, so `/team%2Fa` gives `team/a`. Every management call
+of Citadel uses this vhost.
+
+`environment.namePrefix` defaults to `citadel.`. The capture service reads the
+same value from `EVENT_CAPTURE_NAME_PREFIX`, and the two values must be equal.
+`reset.queuePrefix` has no default. Without it, the reset purges the whole vhost.
 
 `paths.wiremock` is the pack the run loads in phase 5 of §4.2. It holds the
 mappings, in either the single-mapping or the `{"mappings": [...]}` form, and an
@@ -809,25 +836,36 @@ option; nothing has to change if it does not. Recorded in §16.
 | App's consuming queues, exchanges, bindings | The application, at startup, as in production | Duplicating them is the drift |
 | **Outbound exchanges the app publishes to** | **Citadel, by the capture service** | The app writes outbox rows; Debezium publishes. Nothing in a Citadel environment would otherwise declare them (§10.1) |
 | Spy queues and their bindings | Citadel, at runtime by the capture service | Bindings need the exchange to exist first (§7.3) |
-| `citadel.unroutable` and its exchange | Citadel, via `definitions.json` | Ditto |
-| `citadel.lock` | Citadel, at runtime, exclusive | Its lifetime is a connection |
+| `<namePrefix>unroutable` and its exchange | Citadel, via `definitions.json` | Ditto |
+| `<namePrefix>lock` | Citadel, at runtime, exclusive | Its lifetime is a connection |
 | Alternate-exchange association | Citadel, via **policy** (§7.4) | Cannot be a declaration — see below |
 
 ### 7.2 Naming
 
-Spy queues are `citadel.spy.<exchange>`, with dots in the exchange preserved:
+Every Citadel name starts with `environment.namePrefix`, and the default prefix
+is `citadel.`. The names are these:
+
+| Object | Name | Default |
+|--|--|--|
+| Lock queue | `<namePrefix>lock` | `citadel.lock` |
+| Unroutable queue | `<namePrefix>unroutable` | `citadel.unroutable` |
+| Alternate exchange | `<namePrefix>unroutable.ae` | `citadel.unroutable.ae` |
+| Spy queue | `<namePrefix>spy.<exchange>` | `citadel.spy.<exchange>` |
+
+A spy queue keeps the dots of its exchange:
 `citadel.spy.public.orchestration-engine.Article.v1`. Bound with routing key `#`.
 
-**[SDD decision]** Not prefixed with the environment name, because this design gives
-each environment its own broker, so there is nothing to collide with. Should
-that change, the prefix is a one-line change in one function
-(`internal/amqp/names.go`), which is the whole reason the naming lives in a
-function rather than in a string literal at each use.
+**[SDD decision]** The recommended deployment gives each environment its own
+broker or its own vhost, and the default prefix is then sufficient. Two
+environments on one vhost must use two different prefixes. Otherwise they share
+one lock and one unroutable queue. The functions of `internal/amqp/names.go`
+build every name, so no string literal of a name appears at a use.
 
 ### 7.3 `definitions.json`
 
 Loaded by the RabbitMQ container at startup. Contains only Citadel-owned
-objects.
+objects. The example shows the default prefix and the default vhost. The Helm
+chart writes the configured prefix and vhost into each object.
 
 ```json
 {
@@ -881,6 +919,16 @@ exchange cannot feed itself.
 This is applied by a small init step in both environments: a `curl` in the
 compose stack's rabbitmq init container, and a Helm `post-install` hook Job. It
 is idempotent.
+
+The example shows the default vhost, the default prefix and the default policy.
+The Helm chart applies the policy in `rabbitmq.vhost`, with the name, pattern
+and priority of `aePolicy`. The alternate exchange is `<namePrefix>unroutable.ae`.
+On a shared vhost, each environment must apply its own policy with a pattern
+that matches only its own exchanges. Two policies that match one exchange do not
+merge, and the broker applies only the policy with the highest priority.
+
+`citadel doctor` finds the policy by its `alternate-exchange` value in the
+configured vhost, so a policy with another name also passes.
 
 ### 7.5 Publish semantics
 
@@ -1308,6 +1356,14 @@ namespace.
   permits, so the chart installs under a restricted Pod Security Admission
   profile.
 - The RabbitMQ policy of §7.4 applied by a `post-install,post-upgrade` hook Job.
+- `rabbitmq.vhost` sets the vhost, and the default is `/`. The chart writes it
+  into the AMQP URL, and the hook Job creates it when it is not `/`.
+- `environment.namePrefix` sets the prefix of §7.2, and the default is
+  `citadel.`. It must equal `environment.namePrefix` in the cluster
+  `citadel.yaml`.
+- `aePolicy.name`, `aePolicy.pattern` and `aePolicy.priority` set the policy of
+  §7.4. The defaults are `citadel-alternate-exchange`, `^(public|private)\.`
+  and `0`.
 - `imagePullSecret` for a private registry.
 
 The same scenario files run against it with the cluster `citadel.yaml` and
@@ -1332,7 +1388,7 @@ so a crashed run still produces one.
 │   ├── near-misses.json   GET /__admin/requests/unmatched/near-misses
 │   └── journal.json       Requests within the run window only
 ├── rabbitmq/
-│   ├── queues.json        Depths at run end, including citadel.unroutable
+│   ├── queues.json        Depths at run end in the vhost, with the unroutable queue
 │   └── topology.json      Exchanges and bindings as they actually were
 ├── captured.jsonl         Every message captured during the run
 ├── debezium/
@@ -1367,7 +1423,8 @@ remediation sentence on failure. The value is entirely in the remediation text.
 | Every target reachable | Which one, and the address tried |
 | Hydra token acquires | Whether credentials are missing or rejected, and the granted scopes |
 | Spy queues bound | Which exchange is missing, and that the app may still be starting |
-| Alternate-exchange policy present | The `PUT` to apply it |
+| Alternate-exchange policy present | The `PUT` to apply it, with the configured vhost and names |
+| Queues the reset purges | The vhost, the queues that the reset of §4.9 purges, and a warning when `reset.queuePrefix` is empty |
 | Debezium connector `RUNNING` | Connector state and last error verbatim |
 | Debezium image tag matches the app's devops template | Which versions differ, and that the local pipeline is not the one production runs |
 | Heartbeat disabled | That the action query will kill or pollute the run (§10.1) |
@@ -1431,6 +1488,11 @@ diagnostic that does not work:
   → fails.
 - Lock held by a second process → exit 5.
 - Reset leaves every queue at depth 0 and the buffer empty.
+- A reset of one vhost leaves the queues of another vhost at their depth.
+- A reset with `reset.queuePrefix` keeps the messages of every queue outside
+  its scope.
+- Two environments on one vhost with two name prefixes hold two locks and keep
+  their unroutable messages apart.
 - A malformed envelope fails the run even with no assertion on it.
 - A step that cannot reach its target exits 3, not 1.
 
