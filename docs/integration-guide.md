@@ -86,6 +86,8 @@ resolve at load time.
 version: 1
 environment:
   name: local
+  # The run resets the environment. Set this key only in a test environment.
+  allowReset: true
 
 targets:
   wiremock:
@@ -205,6 +207,45 @@ services:
       timeout: 5s
       retries: 5
 
+  # The markers of the reset guard. The name must equal environment.name.
+  rabbitmq-init:
+    image: curlimages/curl:8.12.1
+    restart: "no"
+    command:
+      - -sf
+      - -u
+      - citadel:citadel
+      - -X
+      - PUT
+      - http://rabbitmq:15672/api/exchanges/%2F/citadel.environment.local
+      - -H
+      - "Content-Type: application/json"
+      - -d
+      - '{"type":"fanout","durable":true}'
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+
+  app-db-init:
+    image: postgres:16-alpine
+    restart: "no"
+    environment:
+      PGHOST: app-db
+      PGUSER: citadel
+      PGPASSWORD: citadel
+      PGDATABASE: citadel
+    command:
+      - psql
+      - -v
+      - ON_ERROR_STOP=1
+      - -c
+      - CREATE TABLE IF NOT EXISTS citadel_environment (name text PRIMARY KEY);
+      - -c
+      - INSERT INTO citadel_environment (name) VALUES ('local') ON CONFLICT DO NOTHING;
+    depends_on:
+      app-db:
+        condition: service_healthy
+
   app:
     build: .
     ports:
@@ -225,6 +266,27 @@ services:
 Adjust the `app` service to match the application's own Dockerfile, port, and
 environment variables. Pin every SimCitadel image to a release tag instead of
 `latest`.
+
+### Reset guard
+
+Every run resets the broker queues and the tables of `reset.truncate`. Citadel
+refuses the run with exit 2 until the environment passes four checks:
+
+1. `environment.allowReset: true` is in `citadel.yaml`.
+2. No token of `environment.name` is `prod`, `production` or `live`. Citadel
+   splits the name on `-`, `_` and `.`, without regard to case.
+3. The vhost holds the exchange `citadel.environment.<name>`. The
+   `rabbitmq-init` service above declares it.
+4. The table `citadel_environment` holds a row with the environment name. The
+   `app-db-init` service above creates it. Citadel checks it only when a
+   scenario has a `reset.truncate` list.
+
+Use the same name in `environment.name` and in both init services. With a
+custom `environment.namePrefix`, the exchange is
+`<namePrefix>environment.<name>`. If the name of a test environment contains a
+denied token, rename it. If you cannot rename it, pass
+`--i-know-this-is-not-prod` to `citadel run`. The flag overrides the denylist
+only. `docs/sdd.md` section 4.9 gives the SQL Server form of the marker table.
 
 ## Environment variables
 
@@ -517,6 +579,7 @@ and its own queue prefix:
 environment:
   name: team-a
   namePrefix: team-a.citadel.
+  allowReset: true
 reset:
   queuePrefix: team-a.
 ```
@@ -529,6 +592,9 @@ Set these chart values to the same names:
 
 - `environment.namePrefix` must equal `environment.namePrefix` in
   `citadel.yaml`.
+- `environment.name` must equal `environment.name` in `citadel.yaml`. The
+  chart creates the reset guard markers under this name, and the default is
+  the release name.
 - `aePolicy.name` must be different for each environment.
 - `aePolicy.pattern` must match only the exchanges of the environment, for
   example `^(public|private)\.team-a\.`.
@@ -539,8 +605,10 @@ purges and the queues that keep their messages.
 ## Checklist for a new team
 
 1. Create `simulation/` with the subdirectories listed above.
-2. Write `citadel.yaml` with the targets for the application.
-3. Add a compose file that starts the stack beside the application.
+2. Write `citadel.yaml` with the targets for the application. Set
+   `environment.allowReset: true`.
+3. Add a compose file that starts the stack beside the application and creates
+   the reset guard markers.
 4. Create `.env.example` with the host-side connection values.
 5. Write one WireMock stub for the most common upstream query.
 6. Write one payload file for the most common inbound event.
