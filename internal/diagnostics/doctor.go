@@ -104,6 +104,7 @@ func RunDoctor(ctx context.Context, cfg *config.CitadelConfig) []CheckResult {
 	results = append(results, checkAppReadiness(ctx, cfg))
 	results = append(results, checkAlternateExchange(ctx, cfg))
 	results = append(results, checkResetScope(ctx, cfg))
+	results = append(results, checkResetGuard(ctx, cfg))
 	results = append(results, checkHydraToken(ctx, cfg))
 	results = append(results, checkSpyQueues(ctx, cfg))
 	results = append(results, checkDebeziumConnector(ctx, cfg))

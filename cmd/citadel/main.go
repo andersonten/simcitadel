@@ -304,11 +304,14 @@ type runOptions struct {
 	stepThrough bool
 	bundleDir   string
 	setVars     setVarsFlag
+
+	overrideDenylist bool
 }
 
 // newRunFlagSet returns the flag set of citadel run bound to o.
 func newRunFlagSet(o *runOptions) *flag.FlagSet {
 	fs := newFlagSet("run", &o.global)
+	bindOverrideDenylist(fs, &o.overrideDenylist)
 	fs.StringVar(&o.junitPath, "junit", "", "Path to write JUnit XML report")
 	fs.StringVar(&o.timeout, "timeout", "10m", "Whole-run ceiling, distinct from per-step timeouts")
 	fs.BoolVar(&o.keepGoing, "keep-going", false, "Continue to the next scenario on failure")
@@ -371,9 +374,18 @@ func executeRun(o *runOptions, paths []string) int {
 		SetVars:       o.setVars.values,
 		BundleDir:     o.bundleDir,
 		StepThrough:   o.stepThrough,
+
+		OverrideDenylist: o.overrideDenylist,
 	}
 
 	return runner.Run(ctx, rc)
+}
+
+// bindOverrideDenylist binds the flag that lifts the name denylist of SDD
+// section 4.9 on a command that resets an environment.
+func bindOverrideDenylist(fs *flag.FlagSet, target *bool) {
+	fs.BoolVar(target, runner.OverrideDenylistFlag, false,
+		"Reset an environment whose name holds a denied token such as prod. The opt-in and the markers still apply")
 }
 
 // validateOptions holds the flag values of citadel validate.
@@ -592,12 +604,15 @@ func (o *doctorOptions) reportDoctorEnd(code int) int {
 
 // resetOptions holds the flag values of citadel reset.
 type resetOptions struct {
-	global globalOptions
+	global           globalOptions
+	overrideDenylist bool
 }
 
 // newResetFlagSet returns the flag set of citadel reset bound to o.
 func newResetFlagSet(o *resetOptions) *flag.FlagSet {
-	return newFlagSet("reset", &o.global)
+	fs := newFlagSet("reset", &o.global)
+	bindOverrideDenylist(fs, &o.overrideDenylist)
+	return fs
 }
 
 func resetCmd(args []string) int {
@@ -631,6 +646,11 @@ func executeReset(ctx context.Context, o *resetOptions) int {
 	runID := runner.NewRunID()
 	httpClient := &http.Client{Timeout: 30 * time.Second}
 
+	if err := runner.CheckResetPolicy(cfg.Environment, o.overrideDenylist); err != nil {
+		fmt.Fprintf(os.Stderr, "reset refused: %v\n", err)
+		return o.reportReset(runID, runner.ClassifyError(err))
+	}
+
 	o.global.verbosef("open every configured database (run_id=%s)\n", runID)
 	databases, closeDatabases, err := runner.OpenDatabases(ctx, cfg)
 	if err != nil {
@@ -638,6 +658,13 @@ func executeReset(ctx context.Context, o *resetOptions) int {
 		return o.reportReset(runID, runner.ClassifyError(err))
 	}
 	defer closeDatabases()
+
+	// citadel reset truncates no table, so only the broker marker applies.
+	o.global.verbosef("check the environment markers\n")
+	if err := runner.CheckEnvironmentMarkers(ctx, cfg, httpClient, databases, false); err != nil {
+		fmt.Fprintf(os.Stderr, "reset refused: %v\n", err)
+		return o.reportReset(runID, runner.ClassifyError(err))
+	}
 
 	o.global.verbosef("run the reset sequence\n")
 	if err := runner.Reset(ctx, cfg, runID, httpClient, databases); err != nil {

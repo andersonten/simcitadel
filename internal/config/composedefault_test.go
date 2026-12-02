@@ -132,6 +132,37 @@ func TestComposeDefault_SpyQueues_ExistForEveryCaptureExchange(t *testing.T) {
 	}
 }
 
+// composeEnvironmentDefault reads every default of CITADEL_ENVIRONMENT out of
+// the compose file.
+var composeEnvironmentDefault = regexp.MustCompile(`\$\{CITADEL_ENVIRONMENT:-([^}]*)\}`)
+
+// TestComposeDefault_EnvironmentMarkers_MatchTheReferenceConfig holds the reset
+// guard of SDD section 4.9 on the local stack. The compose file creates the
+// broker marker and the app-db marker under one environment name, and the
+// reference config must opt in under that name, or the first run exits 2.
+func TestComposeDefault_EnvironmentMarkers_MatchTheReferenceConfig(t *testing.T) {
+	root := moduleRoot(t)
+	cfg := loadReferenceConfig(t, root)
+
+	if !cfg.Environment.AllowReset {
+		t.Error("the reference config does not set environment.allowReset: true")
+	}
+
+	compose, err := os.ReadFile(filepath.Join(root, "deploy", "compose", "docker-compose.yml"))
+	if err != nil {
+		t.Fatalf("read the compose file: %v", err)
+	}
+	defaults := composeEnvironmentDefault.FindAllStringSubmatch(string(compose), -1)
+	if len(defaults) < 2 {
+		t.Fatalf("the compose file holds %d default(s) of CITADEL_ENVIRONMENT, want one for each marker", len(defaults))
+	}
+	for _, match := range defaults {
+		if match[1] != cfg.Environment.Name {
+			t.Errorf("the compose file marks the environment %q, and the reference config names %q", match[1], cfg.Environment.Name)
+		}
+	}
+}
+
 // moduleRoot walks up from the test directory to the directory that holds go.mod.
 func moduleRoot(t *testing.T) string {
 	t.Helper()

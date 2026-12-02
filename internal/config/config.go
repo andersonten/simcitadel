@@ -40,11 +40,35 @@ type EnvironmentConfig struct {
 	// NamePrefix leads the name of every broker object that Citadel owns, per
 	// SDD section 7.2. Two environments on one vhost need different values.
 	NamePrefix string `yaml:"namePrefix"`
+
+	// AllowReset is the opt-in of SDD section 4.9. Run and reset refuse to
+	// start without it, because the reset deletes data in every target.
+	AllowReset bool `yaml:"allowReset"`
 }
 
 // DefaultNamePrefix is the environment.namePrefix of SDD section 5.1 when the
 // configuration sets none.
 const DefaultNamePrefix = "citadel."
+
+// deniedNameTokens is the name denylist of SDD section 4.9.
+var deniedNameTokens = []string{"prod", "production", "live"}
+
+// DeniedNameToken returns the first token of the environment name that is on
+// the denylist of SDD section 4.9. The name splits on "-", "_" and ".", and
+// the comparison ignores case.
+func (e EnvironmentConfig) DeniedNameToken() (string, bool) {
+	tokens := strings.FieldsFunc(e.Name, func(r rune) bool {
+		return r == '-' || r == '_' || r == '.'
+	})
+	for _, token := range tokens {
+		for _, denied := range deniedNameTokens {
+			if strings.EqualFold(token, denied) {
+				return denied, true
+			}
+		}
+	}
+	return "", false
+}
 
 // NamePrefixOrDefault returns the configured name prefix, or DefaultNamePrefix
 // when none is set.
@@ -685,7 +709,7 @@ var knownTargetKeys = map[string]bool{
 
 // knownNestedKeys maps a dotted path prefix to the set of accepted keys inside that block.
 var knownNestedKeys = map[string]map[string]bool{
-	"environment":             {"name": true, "namePrefix": true},
+	"environment":             {"name": true, "namePrefix": true, "allowReset": true},
 	"reset":                   {"queuePrefix": true},
 	"targets.wiremock":        {"url": true, "adminUrl": true},
 	"targets.event-trigger":   {"url": true},

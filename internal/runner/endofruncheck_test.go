@@ -297,6 +297,9 @@ func newUnroutableManagement(t *testing.T, depth int, messages string) *unroutab
 	mux.HandleFunc("/api/queues/%2F/citadel.lock", func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte(`{"name":"citadel.lock","messages":0}`))
 	})
+	mux.HandleFunc("/api/exchanges/%2F/citadel.environment.verify", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"name":"citadel.environment.verify"}`))
+	})
 	mux.HandleFunc("/api/queues/%2F/citadel.unroutable", func(w http.ResponseWriter, _ *http.Request) {
 		fmt.Fprintf(w, `{"name":"citadel.unroutable","messages":%d}`, depth)
 	})
