@@ -91,8 +91,14 @@ Rules:
   entry only, and its default is `/graphql`. A key on the wrong type is exit 2.
 - `backstage.url` and `backstage.token` are required only when an entry has a `backstage`
   source, and only by `contracts pull`. `validate` never reads them.
+- The config loader does not interpolate `contracts.backstage` or an `introspect` block.
+  `contracts pull` resolves them. An unset variable is exit 2 there. `validate` and `run`
+  therefore need none of these variables.
 - The token and the introspection headers follow section 5.3 of the SDD. A literal secret is
-  exit 2, and bundle redaction covers them.
+  exit 2, and bundle redaction covers them. The literal check applies to a header whose name
+  contains `authorization`, `token`, `secret`, `password`, `key` or `cookie`.
+- A `name` starts with a letter or a digit and holds only letters, digits, `.`, `_` and `-`.
+  The name `contracts.lock` is reserved.
 
 The follow-up "gateway in Backstage" changes the `gateway` entry from `introspect` to
 `backstage`. No validator changes.
@@ -116,11 +122,24 @@ For each entry, or for each entry that `--only` names:
 4. The command writes `{dir}/contracts.lock.json`. It holds one record per entry, sorted by
    name: `name`, `type`, `source`, `etag`, `sha256` and `fetchedAt`.
 
+The lock file is a JSON object with one `contracts` array. The `source` of a Backstage entry is
+`backstage:` and the full entity ref. The `source` of an introspect entry is `introspect:` and
+the address as the config writes it, so the committed file holds no value from the environment.
+An introspect entry has an empty `etag`. A record keeps its `fetchedAt` when the `sha256` does
+not change, so a refresh with no change gives no diff. With `--only`, the other records stay as
+they were.
+
+Before it writes, the command proves that each definition has the type that Backstage declares
+and loads as a contract. A pull therefore never writes a file that `validate` rejects. When
+the format of an entry changes, for example from YAML to JSON, the command removes the old
+file.
+
 The command writes a file only after every fetch succeeds, so a failed pull leaves the
 directory as it was.
 
 Exit codes: 0 on success, 2 for a configuration error, 3 when a source does not answer, answers
-with an error status, or rejects the token. An entity of an unsupported type is exit 2.
+with an error status, or rejects the token. An entity of an unsupported type is exit 2. A
+definition that does not load is exit 2. A failure to write a file is exit 6.
 
 ## 6. Validation
 
@@ -131,8 +150,14 @@ is exit 2, and the message tells the user to run `citadel contracts pull`.
 Each finding carries the file, a JSON path, the rule, and the contract name. For example:
 
 ```
-wiremock/mappings/article-review-article.json $.response.jsonBody.data.articleReview_article.articleType.maxReviewers: field is absent from type ArticleReview_ArticleType (contract gateway)
+wiremock/mappings/article-review-article.json $.response.jsonBody.data.articleReview_article.articleType.maxReviewers: field is absent from type ArticleReview_ArticleType. An alias is not supported. (contract gateway)
 ```
+
+The file is relative to the directory of `citadel.yaml`. A finding in a `bodyFileName` body
+names the file under `__files`, and its path starts at `$`. A finding in a payload file names
+the payload file. A finding in an inline `data` payload names the scenario file, and its path
+starts at the step, for example `$.steps[0].data`. `validate` prints a coverage warning as a
+`WARN` line. In JSON output, each result is a `validate.contract` event.
 
 A stub whose `metadata.citadel.contract` is `none` gets no contract check.
 
@@ -222,6 +247,7 @@ internal/contracts/
   openapi.go     document load, path matching and the response check of section 6.3
   stubs.go       WireMock mapping read, shared with the runner pack loader where it can be
   validate.go    runs every check and returns findings and coverage warnings
+  introspection.go  the introspection query and its conversion to SDL
 ```
 
 `cmd/citadel` gains the `contracts pull` subcommand. `validate` and phase 2 of `run` call
@@ -260,3 +286,31 @@ New dependencies, each justified in the pull request:
 5. A query-aware GraphQL check, when a stub carries its query or the application publishes its
    operations.
 6. AsyncAPI 3 support.
+
+## 10. Changes made during the implementation
+
+The implementation follows sections 4 to 8. The code showed gaps in some rules, so these
+changes fill them. Each change is the smallest rule that the code needs.
+
+1. Config loading. SDD section 5.2 makes an unset variable fatal at load. A pipeline has no
+   `GATEWAY_URL` or `BACKSTAGE_TOKEN`, so `validate` failed before any check. The loader now
+   keeps `contracts.backstage` and each `introspect` block as written. SDD section 5.2 rule 6
+   records the exception.
+2. The finding example of section 6 now carries the full message of rule 2 in section 6.1.
+3. Section 6.1 does not cover two `graphql` entries with the same `stubPath`. A stub that both
+   match is a finding that asks for `metadata.citadel.contract`, as in section 6.3.
+4. Section 6.3 does not cover a bad override. An override that names no `openapi` entry is a
+   finding. An override whose contract has no matching path is a finding.
+5. Section 6.3 does not cover a stub with no method or with `ANY`. No operation is known, so
+   the stub is a coverage warning. A stub with no request path is also a coverage warning.
+6. Section 6.2 does not cover a payload with no `type` member on a channel with two or more
+   messages. That payload is a finding at `$.type`.
+7. Section 6.2 rule 1 now also gives a placeholder to a template value that names no scenario
+   variable. That value comes from a binding, for example `{{ .submitted.body.id }}`. A step
+   whose exchange or `dataFile` holds a placeholder gets no check.
+8. Section 5 now specifies the lock file shape, the `source` text, the kept `fetchedAt`, the
+   type and load check before a write, and the removal of a file of the old format.
+9. Section 7 gains `introspection.go`, because the conversion to SDL is larger than the rest of
+   `pull.go`. gqlparser has no converter from an introspection result to SDL.
+10. A Swagger `basePath` and an OpenAPI `servers` entry have no effect. `pathPrefix` is the
+    only prefix that the check removes.

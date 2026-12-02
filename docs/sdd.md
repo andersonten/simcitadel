@@ -155,6 +155,7 @@ This is C3 in code. The type signature is the enforcement: there is no
 ```
 citadel run <path>...            Execute one scenario file, or every *.yaml under a directory
 citadel validate <path>...       Static checks. No environment contact. Exit 2 on any failure
+citadel contracts pull           Fetch the upstream contracts into contracts.dir (§4.12)
 citadel doctor                   Check every configured target is reachable and correctly set up
 citadel reset                    Perform the reset sequence (§4.9) without running a scenario
 citadel logs --last-failure      Print the most recent diagnostic bundle
@@ -190,6 +191,16 @@ ask for it.
 `--step-through` is the single interactive affordance and it fails loudly
 without a TTY rather than hanging, which is the failure mode C2 is guarding
 against.
+
+`contracts pull`-specific flags:
+
+```
+--only <name>          Repeatable. Pull only the named entry of contracts.apis
+```
+
+`contracts pull` is the only command that reads Backstage or a GraphQL gateway.
+It exits 3 when a source does not answer, answers with an error status, or
+rejects the token.
 
 ### 4.2 Run lifecycle
 
@@ -475,6 +486,19 @@ malformed event is unambiguously a defect while an unmatched request is
 sometimes just the app polling something irrelevant. Both are configurable; the
 defaults are chosen so the first experience is not a wall of failures.
 
+### 4.12 Upstream contracts
+
+[docs/contracts-design.md](contracts-design.md) specifies the contract checks.
+A pack lists the upstream APIs in the `contracts` block of §5.1.
+`citadel contracts pull` writes each contract and `contracts.lock.json` into
+`contracts.dir`. The team commits these files.
+
+`citadel validate` and phase 2 of `citadel run` read only the pinned files. They
+check each WireMock stub against its OpenAPI or GraphQL contract, and each
+`event/publish` payload against its AsyncAPI message. A mismatch is exit 2. A
+stub or a payload that no contract covers is a coverage warning. With
+`contracts.strict: true`, a coverage warning is exit 2.
+
 ---
 
 ## 5. Configuration
@@ -551,6 +575,25 @@ paths:
   queries:   ./queries
   wiremock:  ./wiremock
 
+contracts:               # Optional. The contract checks of §4.12
+  dir:    ./contracts
+  strict: false
+  backstage:             # Read only by citadel contracts pull
+    url:   "${BACKSTAGE_URL}"
+    token: "${BACKSTAGE_TOKEN}"
+  apis:
+    - name:       journal-configuration-api
+      backstage:  api:default/journal-configuration-api
+      pathPrefix: /journal-configuration
+    - name:         journal-configuration-events
+      backstage:    api:default/journal-configuration-events
+      payloadScope: auto
+    - name: gateway
+      introspect:
+        url: "${GATEWAY_URL}"
+        headers: { Authorization: "Bearer ${GATEWAY_TOKEN}" }
+      stubPath: /graphql
+
 kubernetes:              # Only present in the cluster config
   context:   my-cluster
   namespace: default
@@ -624,12 +667,20 @@ rather than report a failure about a table that dialect never has.
    directories, which is the opposite of C1's promise. Compose loads `.env` for
    the stack; the developer's shell provides the CLI's variables, and `doctor`
    tells them exactly which are missing.
+6. Rule 1 does not apply to `contracts.backstage` and to the `introspect` block
+   of each `contracts.apis` entry. Load keeps these values as written. Only
+   `citadel contracts pull` resolves them, and an unset variable is exit 2 there.
+   A pipeline that runs `validate` therefore needs no Backstage token.
 
 ### 5.3 Secrets
 
 Secrets appear only as `${VAR}` references. `citadel validate` fails on a
 literal-looking secret (a `clientSecret` or `dsn` containing no `${`). Bundle
 redaction is specified in §12.2.
+
+The same rule applies to `contracts.backstage.token`. It also applies to an
+`introspect` header whose name contains `authorization`, `token`, `secret`,
+`password`, `key` or `cookie`.
 
 ---
 
@@ -1462,6 +1513,19 @@ a developer a confusing run.
 12. No literal secret in the config (§5.3).
 13. GraphQL query files parse, and validate against a schema file when one is
     configured.
+14. Each entry of `contracts.apis` has exactly one file in `contracts.dir`, and
+    the file loads as an OpenAPI, AsyncAPI or GraphQL contract. A missing file
+    tells the user to run `citadel contracts pull`.
+15. Each GraphQL stub and each REST stub matches its contract. Section 6.1 and
+    section 6.3 of [docs/contracts-design.md](contracts-design.md) give the
+    rules.
+16. Each `event/publish` payload matches the AsyncAPI message of its exchange.
+    Section 6.2 of the same document gives the rules.
+17. A stub or a payload that no contract covers is a coverage warning. It is a
+    failure only with `contracts.strict: true`.
+
+Checks 14 to 17 run only when the config has a `contracts` block. Check 11 is
+check 16 for a pack with a `contracts` block.
 
 Checks 6, 7 and 8 are the ones that prevent a *passing* run from being
 meaningless, which makes them the most important thing this command does.

@@ -46,6 +46,9 @@ my-service/
 │   │   └── outbox-pending-count.sql
 │   ├── queries/
 │   │   └── article-stage.graphql
+│   ├── contracts/
+│   │   ├── contracts.lock.json
+│   │   └── gateway.graphql
 │   └── wiremock/
 │       ├── mappings/
 │       │   ├── article-review-article.json
@@ -65,6 +68,7 @@ my-service/
 | `simulation/sql`       | SQL files for `sql/exec` and `sql/query` steps      |
 | `simulation/queries`   | GraphQL query files for `app/graphql` steps         |
 | `simulation/wiremock`  | WireMock mappings and response body files           |
+| `simulation/contracts` | Pinned upstream contracts and `contracts.lock.json` |
 
 Pin each payload file to the upstream event version it represents. Use the
 naming pattern `{event-name}.{version}.json`, for example
@@ -387,6 +391,89 @@ cluster. The `wiremock/set-state` step advances the scenario state during a run,
 and the reset between scenarios returns every scenario to its start state
 without touching the mappings.
 
+## Upstream contracts
+
+A stub or a payload that the upstream service no longer accepts makes a passing
+run meaningless. The `contracts` block lets Citadel check each stub and each
+published payload against the contract of the upstream service.
+`docs/contracts-design.md` gives every rule.
+
+### Add the contracts
+
+List each upstream API in `citadel.yaml`. The `name` is also the file name in
+`contracts.dir`.
+
+```yaml
+contracts:
+  dir: ./contracts
+  strict: false
+  backstage:
+    url: "${BACKSTAGE_URL}"
+    token: "${BACKSTAGE_TOKEN}"
+  apis:
+    - name: journal-configuration-api
+      backstage: api:default/journal-configuration-api
+      pathPrefix: /journal-configuration
+    - name: journal-article-events
+      backstage: api:default/journal-article-events
+    - name: gateway
+      introspect:
+        url: "${GATEWAY_URL}"
+        headers:
+          Authorization: "Bearer ${GATEWAY_TOKEN}"
+```
+
+1. Use a `backstage` entry for an OpenAPI or AsyncAPI document in the Backstage
+   catalog. The value is the entity ref of the API.
+2. Use an `introspect` entry for the GraphQL gateway. Backstage holds only the
+   schema of each subgraph, and the application sees the composed schema.
+3. Set `pathPrefix` when the stubs add a prefix that the OpenAPI paths do not
+   hold.
+4. Write each token and each credential header as a `${VAR}` reference.
+   `citadel validate` rejects a literal value.
+
+A stub that needs no check, for example a stub that uses a GraphQL alias, sets
+`metadata.citadel.contract: none`. A `urlPattern` stub, or a stub that two
+OpenAPI contracts match, names its contract with
+`metadata.citadel.contract: <name>`.
+
+### Pull the contracts
+
+A developer pulls the contracts with a personal token. Backstage has no service
+token for a pipeline yet.
+
+```bash
+export BACKSTAGE_URL=https://backstage.example.org
+export BACKSTAGE_TOKEN=<your personal token>
+export GATEWAY_URL=https://gateway.example.org/graphql
+export GATEWAY_TOKEN=<a gateway token>
+
+citadel contracts pull --config simulation/citadel.yaml
+citadel contracts pull --config simulation/citadel.yaml --only gateway
+git add simulation/contracts
+git commit -m "chore: refresh the upstream contracts"
+```
+
+The command writes a file only after every fetch succeeds. A failed pull leaves
+`contracts.dir` as it was. It exits 3 when a source does not answer or rejects
+the token. Review the diff of the contract files before you commit them. A
+change there shows what the upstream service changed.
+
+### Validate in the pipeline
+
+`citadel validate` and `citadel run` read only the committed files in
+`contracts.dir`. They need no network access and no token, so the pipeline does
+not set `BACKSTAGE_TOKEN`, `GATEWAY_URL` or `GATEWAY_TOKEN`.
+
+```bash
+citadel validate --config simulation/citadel.yaml simulation/scenarios
+```
+
+A stub or a payload that breaks its contract is exit 2. The output names the
+file, the JSON path, the rule, and the contract. A stub or a payload that no
+contract covers is a `WARN` line and exit 0. Set `strict: true` when the team
+wants every stub and every payload covered.
+
 ## Kubernetes deployment
 
 For in-cluster development, the SimCitadel Helm chart deploys the sidecars
@@ -462,6 +549,8 @@ purges and the queues that keep their messages.
 8. Run `citadel doctor` and fix every reported problem.
 9. Run the scenario. Exit code 0 means it works.
 10. Add `simulation/` content to version control. Add `.env` to `.gitignore`.
+11. Add a `contracts` block, run `citadel contracts pull`, and commit
+    `simulation/contracts`.
 
 Start with one workflow. Expand to more scenarios after the first one passes.
 
@@ -472,5 +561,7 @@ Start with one workflow. Expand to more scenarios after the first one passes.
   format, and the messaging topology.
 - `examples/reference/` in the SimCitadel repository is a complete scenario
   pack that demonstrates every content type.
+- `docs/contracts-design.md` in the SimCitadel repository specifies the
+  contract checks and `citadel contracts pull`.
 - Run `citadel run -help`, `citadel doctor -help`, and `citadel validate -help`
   for the full flag surface of each command.
