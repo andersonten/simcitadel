@@ -1,3 +1,18 @@
+{{- if .Values.aePolicy.enabled }}
+{{- $api := include "citadel-stack.managementAPI" . }}
+{{- $prefix := include "citadel-stack.namePrefix" . }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "citadel-stack.componentName" (dict "root" . "component" "rabbitmq-policy") }}
+  labels:
+    {{- include "citadel-stack.labels" . | nindent 4 }}
+data:
+  # The policy of SDD section 7.4. On a vhost that other environments share,
+  # narrow aePolicy.pattern to the exchanges of this environment.
+  policy.json: |
+    {{- dict "pattern" .Values.aePolicy.pattern "apply-to" "exchanges" "priority" (int .Values.aePolicy.priority) "definition" (dict "alternate-exchange" (printf "%sunroutable.ae" $prefix)) | toJson | nindent 4 }}
+---
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -25,56 +40,66 @@ spec:
           image: "{{ .Values.aePolicy.image.repository }}:{{ .Values.aePolicy.image.tag }}"
           imagePullPolicy: {{ .Values.aePolicy.image.pullPolicy }}
           env:
-            # The Job reads the same Secret as the broker. A command line is
-            # visible in kubectl describe, so the credentials stay in the
-            # environment and curl reads them through a shell variable.
+            # A command line is visible in kubectl describe, so the credentials
+            # stay in the environment and curl reads them through a shell
+            # variable.
             - name: RABBITMQ_USER
               valueFrom:
                 secretKeyRef:
-                  name: {{ include "citadel-stack.componentName" (dict "root" . "component" "rabbitmq-auth") }}
-                  key: username
+                  {{- include "citadel-stack.managementSecretRef" (dict "root" . "field" "username") | nindent 18 }}
             - name: RABBITMQ_PASS
               valueFrom:
                 secretKeyRef:
-                  name: {{ include "citadel-stack.componentName" (dict "root" . "component" "rabbitmq-auth") }}
-                  key: password
+                  {{- include "citadel-stack.managementSecretRef" (dict "root" . "field" "password") | nindent 18 }}
           resources:
             {{- toYaml .Values.aePolicy.resources | nindent 12 }}
           securityContext:
             {{- include "citadel-stack.containerSecurityContext" . | nindent 12 }}
           volumeMounts:
-            - name: definitions
+            - name: policy
               mountPath: /etc/citadel
               readOnly: true
           command: ["sh", "-c"]
           {{- $vhost := urlquery (include "citadel-stack.vhost" .) }}
+          {{- $exchange := printf "%sunroutable.ae" $prefix | urlquery }}
+          {{- $queue := printf "%sunroutable" $prefix | urlquery }}
+          {{- $marker := printf "%senvironment.%s" $prefix (include "citadel-stack.environmentName" .) | urlquery }}
+          # The Job declares each object of SDD sections 7.3 and 4.9 with its
+          # own call. An import of definitions needs the administrator tag, and
+          # these calls need only the management and policymaker tags. Each
+          # call is idempotent.
           args:
             - |
               set -e
-              API="http://{{ include "citadel-stack.componentName" (dict "root" . "component" "rabbitmq") }}:15672/api"
+              API={{ $api | quote }}
               AUTH="$RABBITMQ_USER:$RABBITMQ_PASS"
               # curl retries while the broker starts, so the Job needs no sleep.
-              {{- if ne (include "citadel-stack.vhost" .) "/" }}
-              # The broker creates only the vhost "/" at first boot.
-              curl -sf -u "$AUTH" --retry 30 --retry-all-errors --retry-delay 2 \
-                -X PUT "$API/vhosts/{{ $vhost }}"
-              curl -sf -u "$AUTH" --retry 30 --retry-all-errors --retry-delay 2 \
-                -X PUT "$API/permissions/{{ $vhost }}/$RABBITMQ_USER" \
-                -H 'Content-Type: application/json' \
+              call() {
+                curl -sf -u "$AUTH" --retry 30 --retry-all-errors --retry-delay 2 \
+                  -H 'Content-Type: application/json' "$@"
+              }
+              {{- if and .Values.rabbitmq.enabled (ne (include "citadel-stack.vhost" .) "/") }}
+              # The broker creates only the vhost "/" at first boot. An existing
+              # broker belongs to the platform, which creates the vhost.
+              call -X PUT "$API/vhosts/{{ $vhost }}"
+              call -X PUT "$API/permissions/{{ $vhost }}/$RABBITMQ_USER" \
                 -d '{"configure":".*","write":".*","read":".*"}'
               {{- end }}
-              curl -sf -u "$AUTH" --retry 30 --retry-all-errors --retry-delay 2 \
-                -X POST "$API/definitions" \
-                -H 'Content-Type: application/json' \
-                --data-binary @/etc/citadel/definitions.json
-              curl -sf -u "$AUTH" --retry 30 --retry-all-errors --retry-delay 2 \
-                -X PUT "$API/policies/{{ $vhost }}/{{ urlquery .Values.aePolicy.name }}" \
-                -H 'Content-Type: application/json' \
+              call -X PUT "$API/exchanges/{{ $vhost }}/{{ $exchange }}" \
+                -d '{"type":"fanout","durable":true,"auto_delete":false,"internal":false}'
+              call -X PUT "$API/queues/{{ $vhost }}/{{ $queue }}" \
+                -d '{"durable":true,"auto_delete":false}'
+              call -X POST "$API/bindings/{{ $vhost }}/e/{{ $exchange }}/q/{{ $queue }}" \
+                -d '{"routing_key":""}'
+              # The marker exchange of SDD section 4.9 tells the reset guard
+              # that this broker belongs to a test environment.
+              call -X PUT "$API/exchanges/{{ $vhost }}/{{ $marker }}" \
+                -d '{"type":"fanout","durable":true,"auto_delete":false,"internal":false}'
+              call -X PUT "$API/policies/{{ $vhost }}/{{ urlquery .Values.aePolicy.name }}" \
                 --data-binary @/etc/citadel/policy.json
-              echo "rabbitmq topology and policy applied"
+              echo "rabbitmq topology, policy and environment marker applied"
       volumes:
-        # The policy points at the unroutable alternate exchange, so the Job
-        # imports the topology of SDD 7.3 before it applies the policy.
-        - name: definitions
+        - name: policy
           configMap:
-            name: {{ include "citadel-stack.componentName" (dict "root" . "component" "rabbitmq-definitions") }}
+            name: {{ include "citadel-stack.componentName" (dict "root" . "component" "rabbitmq-policy") }}
+{{- end }}

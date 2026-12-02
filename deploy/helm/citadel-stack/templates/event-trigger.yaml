@@ -27,8 +27,8 @@ spec:
             - name: EVENT_TRIGGER_AMQP_URL
               valueFrom:
                 secretKeyRef:
-                  name: {{ include "citadel-stack.componentName" (dict "root" . "component" "rabbitmq-auth") }}
-                  key: amqp-url
+                  name: {{ include "citadel-stack.amqpSecretName" . }}
+                  key: {{ include "citadel-stack.amqpSecretKey" . }}
             # SDD section 14.5 row 14 requires the reference scenario to pass
             # under this chart with only a config change, so the chart must set
             # what the compose file sets. The publish budget of SDD section 7.6

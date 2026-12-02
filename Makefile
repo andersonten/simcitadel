@@ -1,4 +1,4 @@
-.PHONY: help fmt tidy vet build citadel test test-integration verify stack-up stack-down stack-verify pin-check
+.PHONY: help fmt tidy vet build citadel test test-integration test-chart verify stack-up stack-down stack-verify pin-check
 
 GO ?= go
 COMPOSE_DIR := deploy/compose
@@ -19,6 +19,7 @@ help:
 	@echo "verify           Run the full gate: fmt, vet, build, unit tests"
 	@echo "citadel          Build the citadel binary with the build identity"
 	@echo "test-integration Run the container-backed tests of SDD 14.2"
+	@echo "test-chart       Lint the Helm chart and run its render tests"
 	@echo "stack-up         Start the compose stack and wait for every service"
 	@echo "stack-verify     Start the stack, assert every service is healthy, then stop it"
 	@echo "pin-check        Assert every compose image digest matches the registry"
@@ -32,6 +33,7 @@ tidy:
 vet:
 	$(GO) vet ./...
 	$(GO) vet -tags=integration ./...
+	$(GO) vet -tags=chart ./deploy/helm/...
 
 build:
 	$(GO) build $(CITADEL_LDFLAGS) ./...
@@ -45,6 +47,11 @@ test:
 # The integration suite starts its own containers, so it needs a Docker daemon.
 test-integration:
 	$(GO) test -tags=integration -timeout 30m ./internal/integration/...
+
+# The render tests run helm template, so they need the helm binary.
+test-chart:
+	helm lint deploy/helm/citadel-stack
+	$(GO) test -tags=chart ./deploy/helm/...
 
 verify: fmt tidy vet build test
 

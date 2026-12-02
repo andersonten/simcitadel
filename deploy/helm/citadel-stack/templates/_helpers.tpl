@@ -115,6 +115,54 @@ other vhost travels escaped in the path.
 {{- end }}
 
 {{/*
+The Secret and the key that hold the AMQP URL of the sidecars. The chart broker
+writes its own Secret. An existing broker needs rabbitmq.existingSecret.
+*/}}
+{{- define "citadel-stack.amqpSecretName" -}}
+{{- if .Values.rabbitmq.enabled -}}
+{{- include "citadel-stack.componentName" (dict "root" . "component" "rabbitmq-auth") -}}
+{{- else -}}
+{{- .Values.rabbitmq.existingSecret | required "rabbitmq.existingSecret is required when rabbitmq.enabled is false" -}}
+{{- end -}}
+{{- end }}
+
+{{- define "citadel-stack.amqpSecretKey" -}}
+{{- if .Values.rabbitmq.enabled -}}
+amqp-url
+{{- else -}}
+{{- .Values.rabbitmq.existingSecretKey | required "rabbitmq.existingSecretKey is required when rabbitmq.enabled is false" -}}
+{{- end -}}
+{{- end }}
+
+{{/*
+The management API root that the hook Job of SDD section 7.4 calls, without a
+trailing slash.
+*/}}
+{{- define "citadel-stack.managementAPI" -}}
+{{- if .Values.rabbitmq.enabled -}}
+{{- printf "http://%s:15672/api" (include "citadel-stack.componentName" (dict "root" . "component" "rabbitmq")) -}}
+{{- else -}}
+{{- $url := .Values.rabbitmq.managementUrl | required "rabbitmq.managementUrl is required when rabbitmq.enabled is false and aePolicy.enabled is true" -}}
+{{- printf "%s/api" (trimSuffix "/" $url) -}}
+{{- end -}}
+{{- end }}
+
+{{/*
+The Secret and the keys of the management credentials of the hook Job.
+Use as: include "citadel-stack.managementSecretRef" (dict "root" . "field" "username")
+*/}}
+{{- define "citadel-stack.managementSecretRef" -}}
+{{- $values := .root.Values.rabbitmq -}}
+{{- if $values.enabled -}}
+name: {{ include "citadel-stack.componentName" (dict "root" .root "component" "rabbitmq-auth") }}
+key: {{ .field }}
+{{- else -}}
+name: {{ $values.managementSecret | default (include "citadel-stack.amqpSecretName" .root) }}
+key: {{ ternary $values.managementUsernameKey $values.managementPasswordKey (eq .field "username") | required (printf "rabbitmq.management%sKey must not be empty" (title .field)) }}
+{{- end -}}
+{{- end }}
+
+{{/*
 Image pull secrets from global values.
 */}}
 {{- define "citadel-stack.imagePullSecrets" -}}

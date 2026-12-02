@@ -467,9 +467,10 @@ only.
 The compose stack creates both markers for the name in `CITADEL_ENVIRONMENT`,
 and the default is `local`. The `rabbitmq-init` service declares the exchange.
 The `app-db-init` service creates the table and the row on each start. The
-chart declares the exchange in `definitions.json`, and an init script of
-`app-db` creates the table. The chart value `environment.name` holds the name,
-and the default is the release name.
+hook Job of the chart declares the exchange, and an init script of `app-db`
+creates the table. The chart value `environment.name` holds the name, and the
+default is the release name. With `appDb.enabled: false`, the chart creates no
+table, so run the SQL below one time in the app database.
 
 To mark a broker that exists already, send
 `PUT /api/exchanges/{vhost}/{exchange}` with the body
@@ -960,7 +961,7 @@ option; nothing has to change if it does not. Recorded in §16.
 | App's consuming queues, exchanges, bindings | The application, at startup, as in production | Duplicating them is the drift |
 | **Outbound exchanges the app publishes to** | **Citadel, by the capture service** | The app writes outbox rows; Debezium publishes. Nothing in a Citadel environment would otherwise declare them (§10.1) |
 | Spy queues and their bindings | Citadel, at runtime by the capture service | Bindings need the exchange to exist first (§7.3) |
-| `<namePrefix>unroutable` and its exchange | Citadel, via `definitions.json` | Ditto |
+| `<namePrefix>unroutable` and its exchange | Citadel, via `definitions.json` or the chart hook Job (§7.3) | Ditto |
 | `<namePrefix>lock` | Citadel, at runtime, exclusive | Its lifetime is a connection |
 | Alternate-exchange association | Citadel, via **policy** (§7.4) | Cannot be a declaration — see below |
 
@@ -989,8 +990,13 @@ build every name, so no string literal of a name appears at a use.
 ### 7.3 `definitions.json`
 
 Loaded by the RabbitMQ container at startup. Contains only Citadel-owned
-objects. The example shows the default prefix and the default vhost. The Helm
-chart writes the configured prefix and vhost into each object.
+objects. The example shows the default prefix and the default vhost.
+
+The Helm chart does not import this file. Its hook Job declares the same
+objects with one management API call each, with the configured prefix and
+vhost. An import of definitions needs the administrator tag. A broker that a
+platform owns often grants only the `management` and `policymaker` tags, and
+the per-object calls need no more.
 
 ```json
 {
@@ -1043,7 +1049,8 @@ exchange cannot feed itself.
 
 This is applied by a small init step in both environments: a `curl` in the
 compose stack's rabbitmq init container, and a Helm `post-install` hook Job. It
-is idempotent.
+is idempotent. With `aePolicy.enabled: false`, the chart renders no Job, and
+the broker must already hold the policy and the objects of §7.3.
 
 The example shows the default vhost, the default prefix and the default policy.
 The Helm chart applies the policy in `rabbitmq.vhost`, with the name, pattern
@@ -1492,8 +1499,34 @@ namespace.
   script of `app-db` creates the marker table.
 - `aePolicy.name`, `aePolicy.pattern` and `aePolicy.priority` set the policy of
   §7.4. The defaults are `citadel-alternate-exchange`, `^(public|private)\.`
-  and `0`.
-- `imagePullSecret` for a private registry.
+  and `0`. `aePolicy.enabled: false` skips the hook Job.
+- `global.imagePullSecrets` defaults to an empty list, because the images are
+  public. Add a pull secret only for a private mirror.
+- `rabbitmq.enabled`, `wiremock.enabled` and `appDb.enabled` default to `true`.
+  Each one set to `false` removes that service from the release.
+
+**Sidecars only.** A platform can give each environment its own broker,
+WireMock and database, for example a preview environment per pull request.
+The chart then deploys only `event-trigger` and `event-capture`, and Citadel
+drives the same services as the app.
+
+- With `rabbitmq.enabled: false`, both sidecars read the AMQP URL from the key
+  `rabbitmq.existingSecretKey` of the Secret `rabbitmq.existingSecret`. The
+  default key is `amqp-url`. The URL path names the vhost, and
+  `rabbitmq.vhost` must name the same vhost.
+- The hook Job then calls `rabbitmq.managementUrl`. It reads the user and the
+  password from `rabbitmq.managementSecret`, and an empty value means
+  `rabbitmq.existingSecret`. The keys are `rabbitmq.managementUsernameKey` and
+  `rabbitmq.managementPasswordKey`. The Job creates no vhost on a broker that
+  the chart does not own.
+- With `wiremock.enabled: false`, `targets.wiremock` points at the WireMock of
+  the platform.
+- With `appDb.enabled: false`, the chart creates no `citadel_environment`
+  table. Run the SQL of §4.9 one time in the app database.
+
+The render fails with a message that names the value when
+`rabbitmq.existingSecret`, `rabbitmq.existingSecretKey` or, with the hook
+Job, `rabbitmq.managementUrl` is empty.
 
 The same scenario files run against it with the cluster `citadel.yaml` and
 `citadel forward`.

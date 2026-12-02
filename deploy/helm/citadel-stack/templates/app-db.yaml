@@ -1,3 +1,4 @@
+{{- if .Values.appDb.enabled }}
 apiVersion: v1
 kind: Secret
 metadata:
@@ -117,3 +118,4 @@ spec:
       protocol: TCP
   selector:
     {{- include "citadel-stack.selectorLabels" (dict "root" . "component" "app-db") | nindent 4 }}
+{{- end }}
