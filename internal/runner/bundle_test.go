@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/andersonten/simcitadel/internal/config"
+	"github.com/andersonten/simcitadel/internal/diagnostics"
 )
 
 const scenarioOneStepOneFailingAssertion = `name: bundle-scenario
@@ -197,5 +198,42 @@ func TestRun_BundleWritten_PrunesBundlesOlderThanRetention(t *testing.T) {
 	fresh := filepath.Join(bundleDir, runIDFromEvents(t, events))
 	if _, err := os.Stat(fresh); err != nil {
 		t.Errorf("the new bundle is missing: %v", err)
+	}
+}
+
+// TestRunReport_SidecarTokens_AreRedactedInTheBundle holds SDD section 12.2 for
+// the bearer tokens of SDD section 3.3.
+func TestRunReport_SidecarTokens_AreRedactedInTheBundle(t *testing.T) {
+	const triggerToken, captureToken = "trigger-token-value", "capture-token-value"
+	cfg := &config.CitadelConfig{
+		Version:     1,
+		Environment: config.EnvironmentConfig{Name: "verify"},
+		Targets: config.TargetsConfig{
+			EventTrigger: &config.EventTriggerTarget{URL: "http://trigger", Token: triggerToken},
+			EventCapture: &config.EventCaptureTarget{URL: "http://capture", Token: captureToken},
+		},
+	}
+	now := time.Now()
+	bundleDir := t.TempDir()
+	err := diagnostics.WriteBundle(diagnostics.BundleConfig{
+		BundleDir: bundleDir,
+		RunID:     "run-tokens",
+		Config:    runReport(RunConfig{Config: cfg}, "run-tokens", "pass", ExitSuccess, now, now, nil),
+	})
+	if err != nil {
+		t.Fatalf("write bundle: %v", err)
+	}
+
+	data, err := os.ReadFile(filepath.Join(bundleDir, "run-tokens", "run.json"))
+	if err != nil {
+		t.Fatalf("read run.json: %v", err)
+	}
+	for _, token := range []string{triggerToken, captureToken} {
+		if strings.Contains(string(data), token) {
+			t.Errorf("run.json carries a sidecar token in clear text:\n%s", data)
+		}
+	}
+	if !strings.Contains(string(data), "http://trigger") {
+		t.Errorf("run.json lost the event-trigger address:\n%s", data)
 	}
 }

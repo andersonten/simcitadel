@@ -418,13 +418,13 @@ func Reset(ctx context.Context, cfg *config.CitadelConfig, runID string, httpCli
 	}
 
 	if cfg.Targets.EventCapture != nil && cfg.Targets.EventCapture.URL != "" {
-		if err := resetCapture(ctx, cfg.Targets.EventCapture.URL, httpClient); err != nil {
+		if err := resetCapture(ctx, cfg.Targets.EventCapture, httpClient); err != nil {
 			return err
 		}
 	}
 
 	if cfg.Targets.EventTrigger != nil && cfg.Targets.EventTrigger.URL != "" {
-		if err := resetBudget(ctx, cfg.Targets.EventTrigger.URL, runID, httpClient); err != nil {
+		if err := resetBudget(ctx, cfg.Targets.EventTrigger, runID, httpClient); err != nil {
 			return err
 		}
 	}
@@ -682,12 +682,13 @@ func listQueues(ctx context.Context, target *config.RabbitMQTarget, client *http
 	return names, nil
 }
 
-func resetCapture(ctx context.Context, captureURL string, client *http.Client) error {
-	url := strings.TrimRight(captureURL, "/") + "/captured"
+func resetCapture(ctx context.Context, capture *config.EventCaptureTarget, client *http.Client) error {
+	url := strings.TrimRight(capture.URL, "/") + "/captured"
 	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, url, nil)
 	if err != nil {
 		return &EnvironmentError{Msg: fmt.Sprintf("build capture reset request: %v", err)}
 	}
+	capture.Authorize(req)
 	resp, err := client.Do(req)
 	if err != nil {
 		return &EnvironmentError{Msg: fmt.Sprintf("reset captured messages: %v", err)}
@@ -701,13 +702,14 @@ func resetCapture(ctx context.Context, captureURL string, client *http.Client) e
 	return nil
 }
 
-func resetBudget(ctx context.Context, triggerURL, runID string, client *http.Client) error {
-	url := strings.TrimRight(triggerURL, "/") + "/budget/reset"
+func resetBudget(ctx context.Context, trigger *config.EventTriggerTarget, runID string, client *http.Client) error {
+	url := strings.TrimRight(trigger.URL, "/") + "/budget/reset"
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, nil)
 	if err != nil {
 		return &EnvironmentError{Msg: fmt.Sprintf("build budget reset request: %v", err)}
 	}
 	req.Header.Set("X-Citadel-Run", runID)
+	trigger.Authorize(req)
 	resp, err := client.Do(req)
 	if err != nil {
 		return &EnvironmentError{Msg: fmt.Sprintf("reset trigger budget: %v", err)}

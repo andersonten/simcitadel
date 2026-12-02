@@ -28,7 +28,8 @@ func executeNotCaptured(ctx context.Context, step *scenario.Step, rc *RunContext
 	if rc.Config.Targets.EventCapture == nil {
 		return nil, fmt.Errorf("not-captured: event-capture target is not configured")
 	}
-	captureURL := rc.Config.Targets.EventCapture.URL
+	capture := rc.Config.Targets.EventCapture
+	captureURL := capture.URL
 
 	// The quiet period is read before the first query, so a value the parser
 	// cannot read fails the step rather than shortening the window it names.
@@ -40,7 +41,7 @@ func executeNotCaptured(ctx context.Context, step *scenario.Step, rc *RunContext
 	params, applied := buildNotCapturedParams(step, rc)
 	reqURL := captureURL + "/captured?" + params.Encode()
 
-	matches, err := queryCaptured(ctx, rc.HTTPClient, reqURL)
+	matches, err := queryCaptured(ctx, rc.HTTPClient, capture, reqURL)
 	if err != nil {
 		return nil, fmt.Errorf("not-captured first query: %w", err)
 	}
@@ -54,7 +55,7 @@ func executeNotCaptured(ctx context.Context, step *scenario.Step, rc *RunContext
 	case <-time.After(quietPeriod):
 	}
 
-	matches, err = queryCaptured(ctx, rc.HTTPClient, reqURL)
+	matches, err = queryCaptured(ctx, rc.HTTPClient, capture, reqURL)
 	if err != nil {
 		return nil, fmt.Errorf("not-captured second query: %w", err)
 	}
@@ -188,11 +189,12 @@ func resolveQuietPeriod(step *scenario.Step, rc *RunContext) (time.Duration, err
 	return d, nil
 }
 
-func queryCaptured(ctx context.Context, client *http.Client, reqURL string) ([]any, error) {
+func queryCaptured(ctx context.Context, client *http.Client, capture *config.EventCaptureTarget, reqURL string) ([]any, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, reqURL, nil)
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
+	capture.Authorize(req)
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("send request: %w", err)
@@ -202,6 +204,9 @@ func queryCaptured(ctx context.Context, client *http.Client, reqURL string) ([]a
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
 		return nil, fmt.Errorf("read response: %w", err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("event-capture answered status %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
 	}
 
 	var messages []any
@@ -277,6 +282,7 @@ func executeRepublish(ctx context.Context, step *scenario.Step, rc *RunContext) 
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Citadel-Run", rc.RunID)
+	rc.Config.Targets.EventTrigger.Authorize(req)
 
 	resp, err := rc.HTTPClient.Do(req)
 	if err != nil {

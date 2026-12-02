@@ -128,9 +128,7 @@ func probeGraphQL(ctx context.Context, step *scenario.Step, rc *RunContext) (*Pr
 		return nil, fmt.Errorf("probe graphql create request: %w", err)
 	}
 	req.Header.Set("Content-Type", "application/json")
-	if rc.BearerToken != "" && targetRequiresAuth(rc, target) {
-		req.Header.Set("Authorization", "Bearer "+rc.BearerToken)
-	}
+	authorizeProbe(req, rc, target)
 
 	resp, err := rc.HTTPClient.Do(req)
 	if err != nil {
@@ -192,9 +190,7 @@ func probeHTTP(ctx context.Context, step *scenario.Step, rc *RunContext) (*Probe
 	if step.HTTP.Body != nil && req.Header.Get("Content-Type") == "" {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	if rc.BearerToken != "" && targetRequiresAuth(rc, target) {
-		req.Header.Set("Authorization", "Bearer "+rc.BearerToken)
-	}
+	authorizeProbe(req, rc, target)
 
 	resp, err := rc.HTTPClient.Do(req)
 	if err != nil {
@@ -258,6 +254,7 @@ func probeCaptured(ctx context.Context, step *scenario.Step, rc *RunContext) (*P
 	if err != nil {
 		return nil, fmt.Errorf("probe captured create request: %w", err)
 	}
+	rc.Config.Targets.EventCapture.Authorize(req)
 
 	resp, err := rc.HTTPClient.Do(req)
 	if err != nil {
@@ -346,6 +343,22 @@ func targetRequiresAuth(rc *RunContext, target string) bool {
 		return rc.Config.Targets.App.Auth != ""
 	}
 	return false
+}
+
+// authorizeProbe adds the credential of the probe target to req. The app takes
+// the token of its auth client, and each sidecar takes its own token of SDD
+// section 3.3.
+func authorizeProbe(req *http.Request, rc *RunContext, target string) {
+	switch target {
+	case "event-trigger":
+		rc.Config.Targets.EventTrigger.Authorize(req)
+	case "event-capture":
+		rc.Config.Targets.EventCapture.Authorize(req)
+	default:
+		if rc.BearerToken != "" && targetRequiresAuth(rc, target) {
+			req.Header.Set("Authorization", "Bearer "+rc.BearerToken)
+		}
+	}
 }
 
 // journalFindPath is the WireMock admin path of a criteria query against the

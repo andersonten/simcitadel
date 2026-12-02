@@ -101,6 +101,7 @@ func RunDoctor(ctx context.Context, cfg *config.CitadelConfig) []CheckResult {
 	var results []CheckResult
 	results = append(results, checkConfig(cfg))
 	results = append(results, checkTargets(ctx, cfg)...)
+	results = append(results, checkSidecarTokens(ctx, cfg)...)
 	results = append(results, checkAppReadiness(ctx, cfg))
 	results = append(results, checkAlternateExchange(ctx, cfg))
 	results = append(results, checkResetScope(ctx, cfg))

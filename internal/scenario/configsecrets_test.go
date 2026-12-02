@@ -200,3 +200,56 @@ func TestValidateConfigSecrets_ContractCredentials_FollowSection53(t *testing.T)
 		})
 	}
 }
+
+// TestValidateConfigSecrets_SidecarTokens_FollowSection53 holds the bearer
+// tokens of SDD section 3.3 to the ${VAR} rule of SDD section 5.3.
+func TestValidateConfigSecrets_SidecarTokens_FollowSection53(t *testing.T) {
+	t.Setenv("CITADEL_TEST_TRIGGER_TOKEN", "trigger-value")
+	t.Setenv("CITADEL_TEST_CAPTURE_TOKEN", "capture-value")
+
+	cases := []struct {
+		name      string
+		trigger   string
+		capture   string
+		wantErrOn []string
+	}{
+		{name: "both tokens are references", trigger: "${CITADEL_TEST_TRIGGER_TOKEN}", capture: "${CITADEL_TEST_CAPTURE_TOKEN}"},
+		{name: "no token is set"},
+		{name: "a literal trigger token", trigger: "abc123", capture: "${CITADEL_TEST_CAPTURE_TOKEN}", wantErrOn: []string{"targets.event-trigger"}},
+		{name: "a literal capture token", trigger: "${CITADEL_TEST_TRIGGER_TOKEN}", capture: "abc123", wantErrOn: []string{"targets.event-capture"}},
+		{name: "two literal tokens", trigger: "abc123", capture: "def456", wantErrOn: []string{"targets.event-trigger", "targets.event-capture"}},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			body := "version: 1\nenvironment:\n  name: local\ntargets:\n" +
+				"  event-trigger:\n    url: http://trigger\n" + tokenLine(tc.trigger) +
+				"  event-capture:\n    url: http://capture\n" + tokenLine(tc.capture)
+			cfg, err := config.Load(writeConfig(t, body))
+			if err != nil {
+				t.Fatalf("load config: %v", err)
+			}
+			errs := ValidateConfigSecrets(cfg)
+			if len(errs) != len(tc.wantErrOn) {
+				t.Fatalf("errors = %v, want %d", errs, len(tc.wantErrOn))
+			}
+			for i, want := range tc.wantErrOn {
+				if !strings.Contains(errs[i].Error(), want) {
+					t.Errorf("error %d = %v, want one that names %s", i, errs[i], want)
+				}
+				for _, literal := range []string{tc.trigger, tc.capture} {
+					if strings.Contains(errs[i].Error(), literal) {
+						t.Errorf("error %d echoes the token: %v", i, errs[i])
+					}
+				}
+			}
+		})
+	}
+}
+
+func tokenLine(token string) string {
+	if token == "" {
+		return ""
+	}
+	return "    token: \"" + token + "\"\n"
+}

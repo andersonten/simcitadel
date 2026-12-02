@@ -45,6 +45,7 @@ func ExecutePublish(ctx context.Context, step *scenario.Step, rc *RunContext) (*
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Citadel-Run", rc.RunID)
+	rc.Config.Targets.EventTrigger.Authorize(req)
 
 	resp, err := rc.HTTPClient.Do(req)
 	if err != nil {
