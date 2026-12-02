@@ -35,6 +35,10 @@ spec:
             # config change, so the chart must bind what compose binds.
             - name: EVENT_CAPTURE_EXCHANGES
               value: {{ include "citadel-stack.captureExchanges" . | quote }}
+            # The spy queues carry this prefix, and the reset of SDD section
+            # 4.9 finds them by it.
+            - name: EVENT_CAPTURE_NAME_PREFIX
+              value: {{ include "citadel-stack.namePrefix" . | quote }}
           ports:
             - containerPort: 8080
               protocol: TCP

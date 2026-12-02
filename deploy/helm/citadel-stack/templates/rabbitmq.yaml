@@ -10,7 +10,7 @@ stringData:
   password: {{ .Values.rabbitmq.auth.password | quote }}
   # Every client of the broker reads the whole URL from this key, so no
   # manifest and no command line holds the password.
-  amqp-url: {{ printf "amqp://%s:%s@%s:5672/" .Values.rabbitmq.auth.username .Values.rabbitmq.auth.password (include "citadel-stack.componentName" (dict "root" . "component" "rabbitmq")) | quote }}
+  amqp-url: {{ include "citadel-stack.amqpURL" . | quote }}
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -111,16 +111,24 @@ metadata:
   name: {{ include "citadel-stack.componentName" (dict "root" . "component" "rabbitmq-definitions") }}
   labels:
     {{- include "citadel-stack.labels" . | nindent 4 }}
+{{- $vhost := include "citadel-stack.vhost" . | toJson }}
+{{- $prefix := include "citadel-stack.namePrefix" . }}
+{{- $exchange := printf "%sunroutable.ae" $prefix | toJson }}
+{{- $queue := printf "%sunroutable" $prefix | toJson }}
 data:
   definitions.json: |
     {
       "exchanges": [
-        { "name": "citadel.unroutable.ae", "vhost": "/", "type": "fanout", "durable": true, "auto_delete": false, "internal": false, "arguments": {} }
+        { "name": {{ $exchange }}, "vhost": {{ $vhost }}, "type": "fanout", "durable": true, "auto_delete": false, "internal": false, "arguments": {} }
       ],
       "queues": [
-        { "name": "citadel.unroutable", "vhost": "/", "durable": true, "auto_delete": false, "arguments": {} }
+        { "name": {{ $queue }}, "vhost": {{ $vhost }}, "durable": true, "auto_delete": false, "arguments": {} }
       ],
       "bindings": [
-        { "source": "citadel.unroutable.ae", "vhost": "/", "destination": "citadel.unroutable", "destination_type": "queue", "routing_key": "", "arguments": {} }
+        { "source": {{ $exchange }}, "vhost": {{ $vhost }}, "destination": {{ $queue }}, "destination_type": "queue", "routing_key": "", "arguments": {} }
       ]
     }
+  # The policy of SDD section 7.4. On a vhost that other environments share,
+  # narrow aePolicy.pattern to the exchanges of this environment.
+  policy.json: |
+    {{- dict "pattern" .Values.aePolicy.pattern "apply-to" "exchanges" "priority" (int .Values.aePolicy.priority) "definition" (dict "alternate-exchange" (printf "%sunroutable.ae" $prefix)) | toJson | nindent 4 }}
