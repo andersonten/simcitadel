@@ -1,0 +1,26 @@
+{
+  "swagger": "2.0",
+  "info": {"title": "Legacy articles", "version": "1.0.0"},
+  "basePath": "/v1",
+  "produces": ["application/json"],
+  "paths": {
+    "/articles/{articleId}": {
+      "get": {
+        "parameters": [{"name": "articleId", "in": "path", "required": true, "type": "integer"}],
+        "responses": {
+          "200": {"description": "One article", "schema": {"$ref": "#/definitions/Article"}}
+        }
+      }
+    }
+  },
+  "definitions": {
+    "Article": {
+      "type": "object",
+      "required": ["id"],
+      "properties": {
+        "id": {"type": "integer"},
+        "title": {"type": "string"}
+      }
+    }
+  }
+}
