@@ -137,3 +137,66 @@ targets:
 		}
 	}
 }
+
+// TestValidateConfigSecrets_ContractCredentials_FollowSection53 holds section 4
+// of docs/contracts-design.md: the Backstage token and a credential header of an
+// introspect source follow SDD section 5.3. A header with no credential name,
+// for example Accept, can hold a literal value.
+func TestValidateConfigSecrets_ContractCredentials_FollowSection53(t *testing.T) {
+	cases := []struct {
+		name      string
+		contracts string
+		wantErrOn string
+	}{
+		{
+			name: "every credential is a reference",
+			contracts: `  backstage:
+    token: "${BACKSTAGE_TOKEN}"
+  apis:
+    - name: gateway
+      introspect:
+        url: "${GATEWAY_URL}"
+        headers:
+          Authorization: "Bearer ${GATEWAY_TOKEN}"
+          Accept: application/json
+`,
+		},
+		{
+			name: "a literal Backstage token",
+			contracts: `  backstage:
+    token: abc123
+`,
+			wantErrOn: "contracts.backstage",
+		},
+		{
+			name: "a literal credential header",
+			contracts: `  apis:
+    - name: gateway
+      introspect:
+        url: "${GATEWAY_URL}"
+        headers:
+          X-Api-Key: abc123
+`,
+			wantErrOn: `"gateway"`,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg, err := config.Load(writeConfig(t, "version: 1\nenvironment:\n  name: local\ncontracts:\n"+tc.contracts))
+			if err != nil {
+				t.Fatalf("load config: %v", err)
+			}
+			errs := ValidateConfigSecrets(cfg)
+			if tc.wantErrOn == "" {
+				for _, e := range errs {
+					t.Errorf("unexpected error: %v", e)
+				}
+				return
+			}
+			if len(errs) != 1 || !strings.Contains(errs[0].Error(), tc.wantErrOn) {
+				t.Errorf("errors = %v, want one that names %s", errs, tc.wantErrOn)
+			}
+		})
+	}
+}

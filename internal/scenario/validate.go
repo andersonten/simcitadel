@@ -1152,5 +1152,35 @@ func ValidateConfigSecrets(cfg *config.CitadelConfig) []error {
 			errs = append(errs, fmt.Errorf("targets.upstream-shadow: dsn contains a literal value; use a ${VAR} reference"))
 		}
 	}
+	errs = append(errs, contractSecretErrors(source.Contracts)...)
+	return errs
+}
+
+// credentialHeaderPattern matches the name of a header that carries a
+// credential. Another header, for example Accept, can hold a literal value.
+var credentialHeaderPattern = regexp.MustCompile(`(?i)(authorization|token|secret|password|key|cookie)`)
+
+// contractSecretErrors holds the Backstage token and every credential header of
+// an introspect source to SDD section 5.3.
+func contractSecretErrors(c *config.ContractsConfig) []error {
+	if c == nil {
+		return nil
+	}
+	var errs []error
+	if c.Backstage != nil && c.Backstage.Token != "" && !strings.Contains(c.Backstage.Token, "${") {
+		errs = append(errs, fmt.Errorf("contracts.backstage: token contains a literal value; use a ${VAR} reference"))
+	}
+	for _, api := range c.APIs {
+		if api.Introspect == nil {
+			continue
+		}
+		for name, value := range api.Introspect.Headers {
+			if credentialHeaderPattern.MatchString(name) && !strings.Contains(value, "${") {
+				errs = append(errs, fmt.Errorf(
+					"contracts api %q: introspect header %s contains a literal value; use a ${VAR} reference",
+					api.Name, name))
+			}
+		}
+	}
 	return errs
 }
