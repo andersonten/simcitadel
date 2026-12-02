@@ -165,7 +165,8 @@ func runPhases(ctx context.Context, rc RunConfig, runID string, emitter *Emitter
 		return ClassifyError(err)
 	}
 
-	lock, err := acquireLock(ctx, rc.Config.Targets.RabbitMQ.AMQPURL, rc.Config.Environment.Name)
+	lock, err := acquireLock(ctx, rc.Config.Targets.RabbitMQ.AMQPURL,
+		rc.Config.Environment.NamePrefixOrDefault(), rc.Config.Environment.Name)
 	if err != nil {
 		slog.Error("lock acquisition failed", "error", err.Error())
 		return ClassifyError(err)
@@ -667,7 +668,7 @@ func endOfRunChecks(ctx context.Context, cfg *config.CitadelConfig, httpClient *
 	}
 
 	if cfg.Targets.RabbitMQ != nil && cfg.Targets.RabbitMQ.ManagementURL != "" {
-		record(checkNameUnroutable, checkUnroutableDepth(ctx, cfg.Targets.RabbitMQ, httpClient))
+		record(checkNameUnroutable, checkUnroutableDepth(ctx, cfg.Targets.RabbitMQ, cfg.Environment.NamePrefixOrDefault(), httpClient))
 		record(checkNameUnconsumed, checkUnconsumedDepth(ctx, cfg, httpClient))
 	}
 	record(checkNameConformance, checkConformance(ctx, cfg, httpClient))
@@ -763,21 +764,31 @@ func redactURL(raw string) string {
 // that names ten messages stays readable.
 const unroutableSampleLimit = 10
 
+// CheckUnroutableDepth runs the unroutable check of SDD section 4.11 for the
+// environment the config names. The integration suite of SDD section 14.2 needs
+// the real check, so that two environments on one vhost prove their isolation
+// against a broker.
+func CheckUnroutableDepth(ctx context.Context, cfg *config.CitadelConfig, client *http.Client) error {
+	return checkUnroutableDepth(ctx, cfg.Targets.RabbitMQ, cfg.Environment.NamePrefixOrDefault(), client)
+}
+
 // checkUnroutableDepth fails the run when the unroutable queue of SDD section
 // 7.4 holds a message, and names the exchange and the routing key of each one,
-// as SDD section 4.11 requires.
-func checkUnroutableDepth(ctx context.Context, target *config.RabbitMQTarget, client *http.Client) error {
+// as SDD section 4.11 requires. The queue carries namePrefix, so a second
+// environment on the same vhost has its own queue and its messages stay out.
+func checkUnroutableDepth(ctx context.Context, target *config.RabbitMQTarget, namePrefix string, client *http.Client) error {
 	mgmt := managementFor(target)
-	queue := citadelamqp.UnroutableQueueName()
+	queue := citadelamqp.UnroutableQueueName(namePrefix)
 
 	var queueInfo struct {
 		Messages int `json:"messages"`
 	}
 	status, err := readManagementJSON(ctx, client, checkNameUnroutable, mgmt, http.MethodGet,
-		fmt.Sprintf("/api/queues/%%2F/%s", url.PathEscape(queue)), nil, &queueInfo)
+		mgmt.queuePath(queue), nil, &queueInfo)
 	if status == http.StatusNotFound {
 		return &EnvironmentError{Msg: fmt.Sprintf(
-			"%s check: queue %s is not declared, so an unroutable message has nowhere to land", checkNameUnroutable, queue)}
+			"%s check: queue %s is not declared in vhost %s, so an unroutable message has nowhere to land",
+			checkNameUnroutable, queue, mgmt.vhost)}
 	}
 	if err != nil {
 		return err
@@ -819,7 +830,7 @@ func unroutableRoutes(ctx context.Context, client *http.Client, mgmt management,
 		RoutingKey string `json:"routing_key"`
 	}
 	if _, err := readManagementJSON(ctx, client, checkNameUnroutable, mgmt, http.MethodPost,
-		fmt.Sprintf("/api/queues/%%2F/%s/get", url.PathEscape(queue)), body, &messages); err != nil {
+		mgmt.queuePath(queue, "get"), body, &messages); err != nil {
 		return nil, err
 	}
 	if len(messages) == 0 {
@@ -842,7 +853,8 @@ func unroutableRoutes(ctx context.Context, client *http.Client, mgmt management,
 
 // checkUnconsumedDepth reports any app-consumed queue that still holds messages.
 // Citadel's own queues are excluded, because a spy queue holds every message it
-// captured by design and the unroutable queue has its own check.
+// captured by design and the unroutable queue has its own check. The check reads
+// the scope of the reset, so it never reports a queue of another environment.
 // The result is a warning by default and an error when strictUnconsumed is set.
 // A management API that does not answer is an environment problem, because a
 // check that reads nothing proves nothing.
@@ -853,9 +865,10 @@ func checkUnconsumedDepth(ctx context.Context, cfg *config.CitadelConfig, client
 			checkNameUnconsumed, redactURL(cfg.Targets.RabbitMQ.ManagementURL), err)}
 	}
 
+	scope := resetScopeOf(cfg)
 	var unconsumed []string
 	for _, q := range depths {
-		if citadelamqp.IsCitadelQueue(q.Name) || q.Messages == 0 {
+		if !scope.IsAppQueue(q.Name) || q.Messages == 0 {
 			continue
 		}
 		unconsumed = append(unconsumed, fmt.Sprintf("%s (depth %d)", q.Name, q.Messages))
@@ -1147,8 +1160,8 @@ func collectBundleData(ctx context.Context, rc RunConfig, runID string, scenario
 	if rc.Config.Targets.RabbitMQ != nil && rc.Config.Targets.RabbitMQ.ManagementURL != "" {
 		mgmt := managementFor(rc.Config.Targets.RabbitMQ)
 		bc.RabbitMQ = &diagnostics.RabbitMQDiag{
-			Queues:   fetchManagementJSON(ctx, client, mgmt, "/api/queues"),
-			Topology: fetchManagementJSON(ctx, client, mgmt, "/api/exchanges"),
+			Queues:   fetchManagementJSON(ctx, client, mgmt, mgmt.queuesPath()),
+			Topology: fetchManagementJSON(ctx, client, mgmt, mgmt.exchangesPath()),
 		}
 	}
 

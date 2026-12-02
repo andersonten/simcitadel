@@ -52,7 +52,8 @@ func Preflight(ctx context.Context, cfg *config.CitadelConfig, httpClient *http.
 		if err := checkManagementHealth(ctx, httpClient, mgmt); err != nil {
 			return err
 		}
-		if err := checkLockQueueDeclared(ctx, httpClient, mgmt); err != nil {
+		lockQueue := citadelamqp.LockQueueName(cfg.Environment.NamePrefixOrDefault())
+		if err := checkLockQueueDeclared(ctx, httpClient, mgmt, lockQueue); err != nil {
 			return err
 		}
 	}
@@ -136,11 +137,8 @@ func checkSpyQueuesBound(ctx context.Context, client *http.Client, url string, e
 // checkLockQueueDeclared verifies through the management API that the lock
 // queue of SDD section 4.8 exists. Phase 3 declares it, so a run that reaches
 // phase 4 without it holds no lock.
-func checkLockQueueDeclared(ctx context.Context, client *http.Client, mgmt management) error {
-	name := citadelamqp.LockQueueName()
-
-	req, err := mgmt.request(ctx, http.MethodGet,
-		fmt.Sprintf("/api/queues/%%2F/%s", url.PathEscape(name)), nil)
+func checkLockQueueDeclared(ctx context.Context, client *http.Client, mgmt management, name string) error {
+	req, err := mgmt.request(ctx, http.MethodGet, mgmt.queuePath(name), nil)
 	if err != nil {
 		return &EnvironmentError{Msg: fmt.Sprintf("preflight rabbitmq: build lock queue request: %v", err)}
 	}
@@ -152,7 +150,7 @@ func checkLockQueueDeclared(ctx context.Context, client *http.Client, mgmt manag
 	resp.Body.Close()
 
 	if resp.StatusCode == http.StatusNotFound {
-		return &EnvironmentError{Msg: fmt.Sprintf("preflight rabbitmq: lock queue %s is not declared", name)}
+		return &EnvironmentError{Msg: fmt.Sprintf("preflight rabbitmq: lock queue %s is not declared in vhost %s", name, mgmt.vhost)}
 	}
 	if resp.StatusCode != http.StatusOK {
 		return &EnvironmentError{Msg: fmt.Sprintf("preflight rabbitmq: lock queue %s returned status %d", name, resp.StatusCode)}
@@ -398,10 +396,6 @@ func Reset(ctx context.Context, cfg *config.CitadelConfig, runID string, httpCli
 	// the depths there. A broker with no management URL therefore skips both,
 	// and the sequence of SDD section 4.9 is fixed and unconditional. A run that
 	// starts against queues it did not purge sees a message it never sent.
-	// Step 3 purges every queue through the management API and step 7 verifies
-	// the depths there. A broker with no management URL therefore skips both,
-	// and the sequence of SDD section 4.9 is fixed and unconditional. A run that
-	// starts against queues it did not purge sees a message it never sent.
 
 	if cfg.Targets.RabbitMQ != nil && cfg.Targets.RabbitMQ.ManagementURL == "" {
 		return &InvalidInputError{Msg: "targets.rabbitmq.managementUrl is required, " +
@@ -601,27 +595,23 @@ func resetWireMock(ctx context.Context, adminURL string, client *http.Client) er
 
 // purgeQueues empties every queue in the environment and returns the names it
 // purged, so the settle check of SDD section 4.9 step 7 can verify exactly
-// those queues and no others.
+// those queues and no others. The environment is the vhost of amqpUrl, narrowed
+// by reset.queuePrefix when the configuration sets one.
 func purgeQueues(ctx context.Context, cfg *config.CitadelConfig, client *http.Client) ([]string, error) {
 	mgmt := managementFor(cfg.Targets.RabbitMQ)
+	scope := resetScopeOf(cfg)
 
 	queues, err := listQueues(ctx, cfg.Targets.RabbitMQ, client)
 	if err != nil {
-		return nil, &EnvironmentError{Msg: fmt.Sprintf("list rabbitmq queues: %v", err)}
+		return nil, &EnvironmentError{Msg: fmt.Sprintf("list rabbitmq queues in vhost %s: %v", mgmt.vhost, err)}
 	}
 
 	purged := make([]string, 0, len(queues))
 	for _, q := range queues {
-		// The lock queue is not test data. Step 3 of SDD section 4.9 names the
-		// queues it means, and the lock is none of them: it is the mechanism that
-		// stops two runs sharing an environment. Section 4.8 declares it exclusive,
-		// so the management API answers 400 while a run holds it, and reset runs
-		// during a run by definition.
-		if q == citadelamqp.LockQueueName() {
+		if !scope.Purges(q) {
 			continue
 		}
-		req, err := mgmt.request(ctx, http.MethodDelete,
-			fmt.Sprintf("/api/queues/%%2F/%s/contents", url.PathEscape(q)), nil)
+		req, err := mgmt.request(ctx, http.MethodDelete, mgmt.queuePath(q, "contents"), nil)
 		if err != nil {
 			return nil, &EnvironmentError{Msg: fmt.Sprintf("build purge request for queue %s: %v", q, err)}
 		}
@@ -646,9 +636,20 @@ type queueDepth struct {
 	Messages int    `json:"messages"`
 }
 
-// queueDepths reads every queue and its depth from the management API.
+// resetScopeOf returns the queue scope of the reset of SDD section 4.9 for a
+// configuration.
+func resetScopeOf(cfg *config.CitadelConfig) citadelamqp.ResetScope {
+	return citadelamqp.ResetScope{
+		NamePrefix:  cfg.Environment.NamePrefixOrDefault(),
+		QueuePrefix: cfg.Reset.QueuePrefix,
+	}
+}
+
+// queueDepths reads every queue of the vhost of amqpUrl and its depth from the
+// management API.
 func queueDepths(ctx context.Context, target *config.RabbitMQTarget, client *http.Client) ([]queueDepth, error) {
-	req, err := managementFor(target).request(ctx, http.MethodGet, "/api/queues", nil)
+	mgmt := managementFor(target)
+	req, err := mgmt.request(ctx, http.MethodGet, mgmt.queuesPath(), nil)
 	if err != nil {
 		return nil, err
 	}

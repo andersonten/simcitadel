@@ -21,7 +21,7 @@ import (
 func panicLock(t *testing.T) {
 	t.Helper()
 	orig := acquireLock
-	acquireLock = func(context.Context, string, string) (*Lock, error) {
+	acquireLock = func(context.Context, string, string, string) (*Lock, error) {
 		panic("a bug in Citadel")
 	}
 	t.Cleanup(func() { acquireLock = orig })

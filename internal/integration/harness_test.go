@@ -29,6 +29,7 @@ import (
 
 	citadelamqp "github.com/andersonten/simcitadel/internal/amqp"
 	"github.com/andersonten/simcitadel/internal/capture"
+	"github.com/andersonten/simcitadel/internal/config"
 	"github.com/andersonten/simcitadel/internal/trigger"
 )
 
@@ -134,6 +135,13 @@ func startTriggerServer(t *testing.T, amqpURL string, budget int) *httptest.Serv
 // startCaptureService returns the base URL of the query API.
 func startCaptureService(t *testing.T, amqpURL string, exchanges ...string) (string, *capture.BindingManager) {
 	t.Helper()
+	return startPrefixedCaptureService(t, amqpURL, config.DefaultNamePrefix, exchanges...)
+}
+
+// startPrefixedCaptureService is startCaptureService for an environment whose
+// environment.namePrefix is namePrefix.
+func startPrefixedCaptureService(t *testing.T, amqpURL, namePrefix string, exchanges ...string) (string, *capture.BindingManager) {
+	t.Helper()
 
 	conn := dial(t, amqpURL)
 
@@ -142,7 +150,7 @@ func startCaptureService(t *testing.T, amqpURL string, exchanges ...string) (str
 		configs = append(configs, capture.ExchangeConfig{Name: name, Declare: "passive"})
 	}
 
-	bm := capture.NewBindingManager(conn, configs, 1000, 60*time.Second)
+	bm := capture.NewBindingManager(conn, namePrefix, configs, 1000, 60*time.Second)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)

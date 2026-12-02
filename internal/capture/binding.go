@@ -31,6 +31,7 @@ type ExchangeConfig struct {
 // BindingManager handles spy queue binding and message consumption.
 type BindingManager struct {
 	conn        *amqp.Conn
+	namePrefix  string
 	exchanges   []ExchangeConfig
 	buf         *Buffer
 	bindTimeout time.Duration
@@ -44,14 +45,16 @@ type BindingManager struct {
 // starts as pending, because the HTTP listener opens before Start binds
 // anything. A status report that holds no exchange is the report of a service
 // with nothing to bind, and that is the one state the health endpoint of SDD
-// section 8.1 answers 200 for.
-func NewBindingManager(conn *amqp.Conn, exchanges []ExchangeConfig, bufferSize int, bindTimeout time.Duration) *BindingManager {
+// section 8.1 answers 200 for. The name prefix is environment.namePrefix of SDD
+// section 5.1, and it leads the name of every spy queue.
+func NewBindingManager(conn *amqp.Conn, namePrefix string, exchanges []ExchangeConfig, bufferSize int, bindTimeout time.Duration) *BindingManager {
 	statuses := make(map[string]string, len(exchanges))
 	for _, ec := range exchanges {
 		statuses[ec.Name] = exchangeStatePending
 	}
 	return &BindingManager{
 		conn:        conn,
+		namePrefix:  namePrefix,
 		exchanges:   exchanges,
 		buf:         NewBuffer(bufferSize),
 		bindTimeout: bindTimeout,
@@ -136,7 +139,7 @@ func (bm *BindingManager) bindExchange(ctx context.Context, ec ExchangeConfig) e
 		}
 	}
 
-	queueName := amqp.SpyQueueName(ec.Name)
+	queueName := amqp.SpyQueueName(bm.namePrefix, ec.Name)
 	args := amqpdriver.Table{
 		"x-max-length": int64(1000),
 		"x-overflow":   "drop-head",

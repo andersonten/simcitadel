@@ -96,7 +96,7 @@ func TestCheckUnroutableDepth_RealBroker_NamesTheExchangeAndRoutingKey(t *testin
 	var failure error
 	deadline := time.Now().Add(unroutablePollTimeout)
 	for time.Now().Before(deadline) {
-		failure = checkUnroutableDepth(ctx, mgmtTarget(mgmtURL), client)
+		failure = checkUnroutableDepth(ctx, mgmtTarget(mgmtURL), "citadel.", client)
 		if failure != nil {
 			break
 		}
@@ -119,7 +119,7 @@ func TestCheckUnroutableDepth_RealBroker_NamesTheExchangeAndRoutingKey(t *testin
 
 	// The read of SDD section 4.11 must leave the queue as it found it, so a
 	// second check reports the same message.
-	if second := checkUnroutableDepth(ctx, mgmtTarget(mgmtURL), client); second == nil {
+	if second := checkUnroutableDepth(ctx, mgmtTarget(mgmtURL), "citadel.", client); second == nil {
 		t.Error("the message read emptied the queue, so the read is destructive")
 	}
 }
