@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"sort"
 	"strings"
+
+	"github.com/andersonten/simcitadel/internal/bearer"
 )
 
 // Server provides HTTP handlers for the event capture query API.
@@ -13,6 +15,7 @@ type Server struct {
 	buf    *Buffer
 	status func() map[string]string
 	logger *slog.Logger
+	token  string
 }
 
 // NewServer creates a server with the given buffer, status function, and logger.
@@ -24,14 +27,21 @@ func NewServer(buf *Buffer, status func() map[string]string, logger *slog.Logger
 	}
 }
 
+// SetToken sets the bearer token of SDD section 3.3. With a token, every route
+// except /health answers 401 to a request without it. An empty token keeps
+// every route open. Call it before the server starts to serve.
+func (s *Server) SetToken(token string) {
+	s.token = token
+}
+
 // Handler returns an http.Handler that routes requests to the correct handler.
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /captured", s.handleCaptured)
 	mux.HandleFunc("GET /captured/count", s.handleCapturedCount)
 	mux.HandleFunc("DELETE /captured", s.handleDeleteCaptured)
-	mux.HandleFunc("GET /health", s.handleHealth)
-	return mux
+	mux.HandleFunc("GET "+bearer.HealthPath, s.handleHealth)
+	return bearer.Require(s.token, mux)
 }
 
 func (s *Server) handleCaptured(w http.ResponseWriter, r *http.Request) {

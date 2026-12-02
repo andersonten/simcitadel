@@ -60,11 +60,13 @@ func main() {
 
 	budget := trigger.NewBudget(config.OptInt("EVENT_TRIGGER_PUBLISH_BUDGET", 100))
 	srv := trigger.NewServer(pub, budget, func() bool { return !conn.IsClosed() })
+	token := config.OptString("EVENT_TRIGGER_TOKEN", "")
+	srv.SetToken(token)
 
 	httpServer := &http.Server{Addr: listenAddr, Handler: srv.Handler()}
 
 	go func() {
-		slog.Info("start HTTP server", "addr", listenAddr)
+		slog.Info("start HTTP server", "addr", listenAddr, "tokenRequired", token != "")
 		if err := httpServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 			slog.Error("HTTP server failed", "error", err)
 			os.Exit(1)

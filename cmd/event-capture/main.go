@@ -82,6 +82,8 @@ func run(logger *slog.Logger) error {
 	}()
 
 	srv := capture.NewServer(bm.Buffer(), bm.Status, logger)
+	token := config.OptString("EVENT_CAPTURE_TOKEN", "")
+	srv.SetToken(token)
 	httpServer := &http.Server{
 		Addr:    listenAddr,
 		Handler: srv.Handler(),
@@ -96,7 +98,7 @@ func run(logger *slog.Logger) error {
 		}
 	}()
 
-	logger.Info("event-capture starting", "addr", listenAddr, "exchanges", len(exchangeConfigs))
+	logger.Info("event-capture starting", "addr", listenAddr, "exchanges", len(exchangeConfigs), "tokenRequired", token != "")
 	if err := httpServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 		return fmt.Errorf("http server: %w", err)
 	}
