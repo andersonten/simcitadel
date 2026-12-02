@@ -208,7 +208,7 @@ type validation struct {
 
 // display returns a path relative to the config directory when it lies there.
 func (v *validation) display(path string) string {
-	if rel, err := filepath.Rel(v.cfg.BaseDir(), path); err == nil && filepath.IsAbs(path) && !strings.HasPrefix(rel, "..") {
+	if rel, err := filepath.Rel(v.cfg.BaseDir(), path); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 		return filepath.ToSlash(rel)
 	}
 	return filepath.ToSlash(path)

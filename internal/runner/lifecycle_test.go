@@ -605,7 +605,7 @@ func TestLoadAndValidate_ManyBadScenarios_ReportsEveryError(t *testing.T) {
 		t.Fatalf("fixture produced %d validation errors, need at least 2", len(all))
 	}
 
-	_, err := loadAndValidate(RunConfig{ScenarioPaths: []string{a, b}, Config: env.config()})
+	_, err := loadAndValidate(context.Background(), RunConfig{ScenarioPaths: []string{a, b}, Config: env.config()})
 	if err == nil {
 		t.Fatal("loadAndValidate returned no error for two invalid scenarios")
 	}
@@ -634,7 +634,7 @@ func TestLoadAndValidate_DirectoryPath_ExpandsToEveryYAML(t *testing.T) {
 		t.Fatalf("write non-scenario file: %v", err)
 	}
 
-	scenarios, err := loadAndValidate(RunConfig{ScenarioPaths: []string{dir}, Config: env.config()})
+	scenarios, err := loadAndValidate(context.Background(), RunConfig{ScenarioPaths: []string{dir}, Config: env.config()})
 	if err != nil {
 		t.Fatalf("loadAndValidate with a directory: %v", err)
 	}
@@ -651,7 +651,7 @@ func TestLoadAndValidate_DirectoryPath_ExpandsToEveryYAML(t *testing.T) {
 // from silently producing a run with no scenario.
 func TestLoadAndValidate_EmptyDirectory_IsInvalidInput(t *testing.T) {
 	env := newLifecycleEnv(t)
-	_, err := loadAndValidate(RunConfig{ScenarioPaths: []string{t.TempDir()}, Config: env.config()})
+	_, err := loadAndValidate(context.Background(), RunConfig{ScenarioPaths: []string{t.TempDir()}, Config: env.config()})
 	if err == nil {
 		t.Fatal("an empty directory produced no error")
 	}

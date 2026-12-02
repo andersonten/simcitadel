@@ -39,6 +39,10 @@ func parseMappings(data []byte) ([]json.RawMessage, bool, error) {
 		return wrapper.Mappings, true, nil
 	}
 
+	// No mappings key, so the file is one mapping. It still has to be a JSON
+	// object: a file that parses as an array or a number is not a mapping, and
+	// sending it would fail the import with a message about the whole batch
+	// rather than about this file.
 	var object map[string]json.RawMessage
 	if err := json.Unmarshal(data, &object); err != nil {
 		return nil, false, err

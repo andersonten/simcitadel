@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/andersonten/simcitadel/internal/config"
+	"github.com/andersonten/simcitadel/internal/contracts"
 )
 
 // stubImport is the body of POST /__admin/mappings/import.
@@ -158,7 +159,7 @@ func readMappings(dir string) ([]json.RawMessage, error) {
 		if err != nil {
 			return fmt.Errorf("read the wiremock stub file %s: %w", path, err)
 		}
-		found, err := parseMappingFile(data)
+		found, err := contracts.ParseMappingFile(data)
 		if err != nil {
 			return fmt.Errorf("parse the wiremock stub file %s: %w", path, err)
 		}
@@ -169,32 +170,6 @@ func readMappings(dir string) ([]json.RawMessage, error) {
 		return nil, environmentError(err)
 	}
 	return mappings, nil
-}
-
-// parseMappingFile returns the mappings one file holds.
-func parseMappingFile(data []byte) ([]json.RawMessage, error) {
-	var wrapper struct {
-		Mappings []json.RawMessage `json:"mappings"`
-	}
-	if err := json.Unmarshal(data, &wrapper); err != nil {
-		return nil, err
-	}
-	if len(wrapper.Mappings) > 0 {
-		return wrapper.Mappings, nil
-	}
-
-	// No mappings key, so the file is one mapping. It still has to be a JSON
-	// object: a file that parses as an array or a number is not a mapping, and
-	// sending it would fail the import with a message about the whole batch
-	// rather than about this file.
-	var object map[string]json.RawMessage
-	if err := json.Unmarshal(data, &object); err != nil {
-		return nil, err
-	}
-	if len(object) == 0 {
-		return nil, nil
-	}
-	return []json.RawMessage{json.RawMessage(data)}, nil
 }
 
 // readBodyFiles reads the __files directory of the pack, keyed by the path

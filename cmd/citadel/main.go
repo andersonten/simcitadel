@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/andersonten/simcitadel/internal/config"
+	"github.com/andersonten/simcitadel/internal/contracts"
 	"github.com/andersonten/simcitadel/internal/diagnostics"
 	"github.com/andersonten/simcitadel/internal/runner"
 	"github.com/andersonten/simcitadel/internal/scenario"
@@ -70,6 +71,12 @@ func subcommands() []subcommand {
 			summary:    "Validate scenario files without execution",
 			newFlagSet: func() *flag.FlagSet { return newValidateFlagSet(&validateOptions{}) },
 			run:        validateCmd,
+		},
+		{
+			name:       "contracts",
+			summary:    "Pull upstream contracts: contracts pull [--only <name>]",
+			newFlagSet: func() *flag.FlagSet { return newContractsFlagSet(&contractsPullOptions{}) },
+			run:        contractsCmd,
 		},
 		{
 			name:       "doctor",
@@ -440,6 +447,7 @@ func executeValidate(o *validateOptions, paths []string) int {
 	}
 
 	hasError := false
+	var parsed []contracts.ScenarioFile
 	for _, path := range expanded {
 		o.global.verbosef("validate %s\n", path)
 
@@ -449,6 +457,7 @@ func executeValidate(o *validateOptions, paths []string) int {
 			hasError = true
 			continue
 		}
+		parsed = append(parsed, contracts.ScenarioFile{Path: path, Scenario: sc})
 
 		errs := scenario.ValidateWithOptions(sc, scenario.Options{BasePath: filepath.Dir(path), Config: cfg})
 		if len(errs) > 0 {
@@ -462,6 +471,10 @@ func executeValidate(o *validateOptions, paths []string) int {
 			continue
 		}
 		fmt.Printf("OK   %s\n", path)
+	}
+
+	if cfg != nil && o.validateContracts(cfg, parsed) {
+		hasError = true
 	}
 
 	if hasError {
