@@ -348,6 +348,21 @@ func TestChart_RequiredValueMissing_FailsTheRender(t *testing.T) {
 			want: "networkPolicy.clientLabels needs at least one label",
 		},
 		{
+			name: "debezium without the chart app-db and without a host",
+			sets: []string{"debezium.enabled=true", "appDb.enabled=false"},
+			want: "debezium.database.host is required when appDb.enabled is false",
+		},
+		{
+			name: "debezium with a database host and without a secret",
+			sets: []string{"debezium.enabled=true", "debezium.database.host=pg.shared.svc"},
+			want: "debezium.database.existingSecret is required when debezium.database.host is set",
+		},
+		{
+			name: "debezium with an existing broker and without a host",
+			sets: append(slices.Clone(existingServices), "debezium.enabled=true", "appDb.enabled=true"),
+			want: "debezium.broker.host is required when rabbitmq.enabled is false",
+		},
+		{
 			name: "an existing token secret without a key",
 			sets: []string{"eventCapture.auth.existingSecret=team-tokens", "eventCapture.auth.existingSecretKey="},
 			want: "existingSecretKey is required when auth.existingSecret is set",
@@ -571,4 +586,69 @@ func mapsEqual(a, b map[string]string) bool {
 		}
 	}
 	return true
+}
+
+func TestChart_DefaultValues_RendersNoDebezium(t *testing.T) {
+	for _, o := range mustRender(t) {
+		if strings.Contains(o.Metadata.Name, "debezium") {
+			t.Errorf("%s renders with the default values, want debezium off", o.id())
+		}
+	}
+}
+
+func TestChart_DebeziumEnabled_RunsOneInstanceAgainstTheChartServices(t *testing.T) {
+	objects := mustRender(t, "debezium.enabled=true", "rabbitmq.vhost=team-a")
+	find(t, objects, "Service/rel-debezium")
+	deployment := find(t, objects, "Deployment/rel-debezium")
+
+	if replicas := deployment.Spec["replicas"]; replicas != 1 {
+		t.Errorf("replicas = %v, want 1, because a second instance publishes every row twice", replicas)
+	}
+	strategy, _ := deployment.Spec["strategy"].(map[string]any)
+	if strategy["type"] != "Recreate" {
+		t.Errorf("strategy = %v, want Recreate, so a rollout never runs two instances", strategy)
+	}
+	for _, want := range []string{
+		`value: "rel-app-db"`,
+		`value: "rel-rabbitmq"`,
+		`value: "team-a"`,
+		"name: rel-app-db-auth",
+		"name: rel-rabbitmq-auth",
+		`value: "pe_outbox_slot"`,
+		`value: "public.outbox"`,
+		"readOnlyRootFilesystem: true",
+	} {
+		if !strings.Contains(deployment.raw, want) {
+			t.Errorf("the Debezium Deployment does not hold %q", want)
+		}
+	}
+}
+
+func TestChart_DebeziumExistingServices_ReadsTheExistingSecrets(t *testing.T) {
+	sets := append([]string{
+		"debezium.enabled=true",
+		"debezium.database.host=pg.shared.svc",
+		"debezium.database.existingSecret=app-db-credentials",
+		"debezium.database.name=publishing",
+		"debezium.broker.host=broker.shared.svc",
+		"debezium.broker.existingSecret=broker-credentials",
+	}, existingServices...)
+	deployment := find(t, mustRender(t, sets...), "Deployment/rel-debezium")
+
+	for _, want := range []string{
+		`value: "pg.shared.svc"`,
+		`value: "publishing"`,
+		"name: app-db-credentials",
+		`value: "broker.shared.svc"`,
+		"name: broker-credentials",
+	} {
+		if !strings.Contains(deployment.raw, want) {
+			t.Errorf("the Debezium Deployment does not hold %q", want)
+		}
+	}
+	for _, unwanted := range []string{"rel-app-db", "rel-rabbitmq"} {
+		if strings.Contains(deployment.raw, unwanted) {
+			t.Errorf("the Debezium Deployment names the chart service %q with the services disabled", unwanted)
+		}
+	}
 }

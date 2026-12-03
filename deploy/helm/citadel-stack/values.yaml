@@ -212,6 +212,84 @@ appDb:
       cpu: 500m
       memory: 512Mi
 
+# Debezium Server for the outbound change data capture of SDD section 10.1. It
+# reads the outbox table of the app database and publishes each row to the
+# broker. The chart runs one replica only, because a second instance publishes
+# every row twice.
+debezium:
+  enabled: false
+  image:
+    repository: quay.io/debezium/server
+    tag: "3.2.0.Final"
+    pullPolicy: IfNotPresent
+  # The app database. An empty host means the chart app-db, and an empty
+  # existingSecret means the chart app-db Secret. An existing database needs
+  # wal_level=logical and a role with REPLICATION. SDD section 10.1 lists the
+  # other requirements.
+  database:
+    host: ""
+    port: 5432
+    # An empty name means appDb.auth.database.
+    name: ""
+    sslmode: disable
+    existingSecret: ""
+    usernameKey: username
+    passwordKey: password
+  # The broker of the sink. An empty host means the chart RabbitMQ, and an
+  # empty existingSecret means the chart RabbitMQ Secret. The sink uses
+  # rabbitmq.vhost.
+  broker:
+    host: ""
+    port: 5672
+    existingSecret: ""
+    usernameKey: username
+    passwordKey: password
+  # The connector and outbox settings, as Debezium Server environment
+  # variables. The defaults equal the debezium service of
+  # deploy/compose/docker-compose.yml, which suits the example app. An
+  # application with another slot, outbox table or exchange naming changes
+  # these values.
+  config:
+    DEBEZIUM_SOURCE_CONNECTOR_CLASS: io.debezium.connector.postgresql.PostgresConnector
+    DEBEZIUM_SOURCE_PLUGIN_NAME: pgoutput
+    DEBEZIUM_SOURCE_SLOT_NAME: pe_outbox_slot
+    DEBEZIUM_SOURCE_SLOT_DROP_ON_STOP: "true"
+    DEBEZIUM_SOURCE_PUBLICATION_AUTOCREATE_MODE: filtered
+    DEBEZIUM_SOURCE_SCHEMA_INCLUDE_LIST: public
+    DEBEZIUM_SOURCE_TABLE_INCLUDE_LIST: public.outbox
+    DEBEZIUM_SOURCE_TOPIC_PREFIX: orchestration-engine
+    DEBEZIUM_SOURCE_SNAPSHOT_MODE: when_needed
+    DEBEZIUM_SOURCE_HEARTBEAT_INTERVAL_MS: "0"
+    DEBEZIUM_SOURCE_OFFSET_STORAGE: org.apache.kafka.connect.storage.MemoryOffsetBackingStore
+    DEBEZIUM_SOURCE_OFFSET_FLUSH_INTERVAL_MS: "0"
+    DEBEZIUM_TRANSFORMS: outbox
+    DEBEZIUM_TRANSFORMS_OUTBOX_TYPE: io.debezium.transforms.outbox.EventRouter
+    DEBEZIUM_TRANSFORMS_OUTBOX_TABLE_FIELDS_TIMESTAMP: created_at
+    DEBEZIUM_TRANSFORMS_OUTBOX_TABLE_EXPAND_JSON_PAYLOAD: "true"
+    DEBEZIUM_TRANSFORMS_OUTBOX_ROUTE_TOPIC_REGEX: '^(public|private)\.orchestration-engine\.([^.]+\.[^.]+)(?:\.(.*))?$'
+    DEBEZIUM_TRANSFORMS_OUTBOX_ROUTE_TOPIC_REPLACEMENT: '$1.orchestration-engine.$2'
+    DEBEZIUM_TRANSFORMS_OUTBOX_TABLE_FIELDS_ADDITIONAL_PLACEMENT: type:header:eventType,aggregatetype:header:aggregateType,aggregateid:header:aggregateId
+    DEBEZIUM_SINK_RABBITMQ_AUTOCREATEROUTINGKEY: "true"
+    DEBEZIUM_SINK_RABBITMQ_ROUTINGKEY_SOURCE: topic
+    DEBEZIUM_FORMAT_KEY: json
+    DEBEZIUM_FORMAT_KEY_SCHEMAS_ENABLE: "false"
+    DEBEZIUM_FORMAT_VALUE: json
+    DEBEZIUM_FORMAT_VALUE_SCHEMAS_ENABLE: "false"
+    DEBEZIUM_FORMAT_HEADER: json
+    DEBEZIUM_FORMAT_HEADER_SCHEMAS_ENABLE: "false"
+  # The image runs as the jboss account, 185:185.
+  podSecurityContext:
+    runAsUser: 185
+    runAsGroup: 185
+    fsGroup: 185
+  resources:
+    requests:
+      cpu: 100m
+      memory: 384Mi
+    limits:
+      cpu: "1"
+      memory: 768Mi
+
 # One NetworkPolicy per sidecar. Each one admits ingress on port 8080 only from
 # a pod of the namespace with every label in clientLabels. The trigger policy
 # also admits the chart WireMock, because the closed-loop webhook calls it. A
@@ -220,7 +298,8 @@ networkPolicy:
   enabled: true
   # Put these labels on any pod that runs citadel. The application does not call
   # either sidecar, so it needs no label. The kubectl port-forward of citadel
-  # forward reaches the pod through the kubelet, so the policy does not stop it. Helm merges this map with your values. To
-  # remove the default label, set it to null.
+  # forward reaches the pod through the kubelet, so the policy does not stop it.
+  # Helm merges this map with your values. To remove the default label, set it
+  # to null.
   clientLabels:
     citadel.io/client: "true"
