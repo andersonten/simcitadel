@@ -1457,6 +1457,34 @@ arguments, the declare fails loudly with `PRECONDITION_FAILED`, which is the
 outcome we want — a topology disagreement should be an error at startup, not a
 mystery at assertion time.
 
+#### In a cluster
+
+`debezium.enabled: true` deploys Debezium Server from the chart of §11.2. The
+chart sets the same `DEBEZIUM_*` variables as the compose service, and
+`debezium.config` holds them.
+
+A database that the chart does not own needs these settings:
+
+- `wal_level=logical`.
+- A role with the `REPLICATION` attribute. A managed Postgres can need its own
+  grant.
+- Ownership of the outbox table, so Debezium can create the publication of
+  `DEBEZIUM_SOURCE_PUBLICATION_AUTOCREATE_MODE=filtered`. A DBA can create the
+  publication in advance.
+
+Debezium creates the slot `pe_outbox_slot` at start, and it drops the slot at a
+clean stop. A pod that stops without a clean stop leaves the slot behind. An
+orphaned slot holds the WAL, and the WAL then grows without limit. Drop the slot
+when the environment goes away:
+
+```sql
+SELECT pg_drop_replication_slot('pe_outbox_slot');
+```
+
+`citadel doctor` checks the level, the role and the slot, and names each one
+that is missing. `targets.debezium-outbox.slotName` changes the slot name that
+doctor looks for.
+
 ### 10.2 Inbound — the upstream shadow
 
 Behind the `cdc-postgres` profile, off by default. A Postgres instance holding
@@ -1573,6 +1601,23 @@ The render fails with a message that names the value when
 `rabbitmq.existingSecret`, `rabbitmq.existingSecretKey` or, with the hook
 Job, `rabbitmq.managementUrl` is empty.
 
+**Debezium.** `debezium.enabled` defaults to `false`. With `true`, the chart
+deploys Debezium Server as the change data capture of §10.1.
+
+- The Deployment has one replica and the `Recreate` strategy. A second
+  instance publishes every outbox row two times.
+- The chart reads the database credentials from the `app-db-auth` Secret and
+  the broker credentials from the `rabbitmq-auth` Secret. It writes
+  `rabbitmq.vhost` into the sink.
+- For a database that the chart does not own, set `debezium.database.host`
+  and `debezium.database.existingSecret`. For a broker that the chart does not
+  own, set `debezium.broker.host` and `debezium.broker.existingSecret`. The
+  default keys are `username` and `password`.
+- The render fails with a message that names the value when a host or a
+  Secret is missing.
+- The container runs as user 185 with a read-only root filesystem. `/tmp` and
+  `/debezium/data` are `emptyDir` volumes.
+
 The same scenario files run against it with the cluster `citadel.yaml` and
 `citadel forward`.
 
@@ -1641,6 +1686,8 @@ remediation sentence on failure. The value is entirely in the remediation text.
 | Queues whose name equals an exchange name | That these are `autoCreateRoutingKey` artifacts, bound to nothing and permanently empty, and not the queue you are looking for |
 | Inbox table and columns exist | The expected names against the actual ones |
 | Postgres `wal_level=logical` | The command override to set it |
+| Role has `REPLICATION` (with a Debezium target) | The role, and the `ALTER ROLE` that grants the attribute |
+| Debezium slot exists (with a Debezium target) | The slot name, and that Debezium creates it at start |
 | No stale replication slot | The `down -v` needed for a true reset |
 | SQL Agent running (SQL Server only) | That CDC will never emit without it |
 | Capture-job poll interval applied | That the value was recorded and ignored without a job restart |

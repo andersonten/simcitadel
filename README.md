@@ -385,6 +385,11 @@ the label on a pod that runs `citadel`. The app calls neither sidecar, so it
 needs no label. `citadel forward` does not need it. The install notes
 give the `kubectl get secret` commands that read the tokens.
 
+Set `debezium.enabled: true` to publish outbox rows in the cluster. A database
+that the chart does not own needs `wal_level=logical` and a role with
+`REPLICATION`. The "Outbox events in a cluster" section of
+[docs/integration-guide.md](docs/integration-guide.md) gives the steps.
+
 ## Design documentation
 
 Read [docs/sdd.md](docs/sdd.md) for the full design. It specifies the

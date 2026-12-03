@@ -698,6 +698,49 @@ Point `targets.wiremock`, `targets.rabbitmq` and `targets.app-db` in the
 cluster `citadel.yaml` at the services of the platform. Then run
 `citadel doctor`.
 
+### Outbox events in a cluster
+
+Set `debezium.enabled: true` to deploy Debezium Server. It reads the outbox
+table of the app database and publishes each row to the broker. With the
+chart database and the chart broker, Debezium needs no other value.
+
+For a database or a broker of the platform, give the host and a Secret that
+holds the keys `username` and `password`:
+
+```yaml
+debezium:
+  enabled: true
+  database:
+    host: postgres.platform.svc
+    name: publishing
+    existingSecret: team-a-db-replication
+  broker:
+    host: rabbitmq.platform.svc
+    existingSecret: team-a-broker
+```
+
+The database must meet these requirements:
+
+1. Set `wal_level=logical` on the server. A restart is necessary.
+2. Give the role the `REPLICATION` attribute with
+   `ALTER ROLE <role> WITH REPLICATION`. A managed Postgres can need its own
+   grant, for example `rds_replication`.
+3. Make the role the owner of the outbox table, so Debezium can create the
+   publication. A DBA can also create it in advance with
+   `CREATE PUBLICATION dbz_publication FOR TABLE public.outbox`.
+
+Debezium creates the slot `pe_outbox_slot` at start. Drop the slot when the
+environment goes away. An orphaned slot holds the WAL, and the WAL then grows
+without limit:
+
+```sql
+SELECT pg_drop_replication_slot('pe_outbox_slot');
+```
+
+Add `targets.debezium-outbox` to the cluster `citadel.yaml`, then run
+`citadel doctor`. Doctor names the level, the role or the slot that is
+missing.
+
 ## Checklist for a new team
 
 1. Create `simulation/` with the subdirectories listed above.
