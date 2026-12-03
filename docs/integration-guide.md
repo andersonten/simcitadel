@@ -177,7 +177,7 @@ services:
       retries: 5
 
   event-trigger:
-    image: ghcr.io/andersonten/event-trigger:0.1.0  # pin to a release tag
+    image: ghcr.io/andersonten/event-trigger:0.2.0  # pin to a release tag
     ports:
       - "8081:8081"
     environment:
@@ -187,7 +187,7 @@ services:
         condition: service_healthy
 
   event-capture:
-    image: ghcr.io/andersonten/event-capture:0.1.0  # pin to a release tag
+    image: ghcr.io/andersonten/event-capture:0.2.0  # pin to a release tag
     ports:
       - "8082:8082"
     environment:

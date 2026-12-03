@@ -56,7 +56,7 @@ then put `citadel` on your `PATH`.
 macOS and Linux:
 
 ```bash
-VERSION=0.1.0
+VERSION=0.2.0
 OS=$(uname -s | tr '[:upper:]' '[:lower:]')     # darwin or linux
 ARCH=$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/')
 curl -sSfL "https://github.com/andersonten/simcitadel/releases/download/v${VERSION}/citadel_${VERSION}_${OS}_${ARCH}.tar.gz" \
@@ -72,7 +72,7 @@ first run.
 Windows, in PowerShell:
 
 ```powershell
-$Version = "0.1.0"
+$Version = "0.2.0"
 Invoke-WebRequest "https://github.com/andersonten/simcitadel/releases/download/v$Version/citadel_${Version}_windows_amd64.zip" -OutFile citadel.zip
 Expand-Archive citadel.zip -DestinationPath $env:LOCALAPPDATA\citadel
 # Add %LOCALAPPDATA%\citadel to your PATH.
