@@ -29,6 +29,10 @@ spec:
                 secretKeyRef:
                   name: {{ include "citadel-stack.amqpSecretName" . }}
                   key: {{ include "citadel-stack.amqpSecretKey" . }}
+            - name: EVENT_CAPTURE_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  {{- include "citadel-stack.tokenSecretRef" (dict "root" . "component" "event-capture" "auth" .Values.eventCapture.auth) | nindent 18 }}
             # The list of SDD section 8.1, in the name:mode form the binary
             # parses. The compose file carries the same list, and SDD section
             # 15 row 14 asks the reference scenario to pass here with only a

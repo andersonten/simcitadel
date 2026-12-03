@@ -171,3 +171,18 @@ imagePullSecrets:
   {{- toYaml . | nindent 2 }}
 {{- end }}
 {{- end }}
+
+{{/*
+The Secret name and key of the bearer token of a sidecar. The root, the
+component and the auth values arrive in a dict. An existing Secret replaces the
+chart Secret.
+*/}}
+{{- define "citadel-stack.tokenSecretRef" -}}
+{{- if .auth.existingSecret -}}
+name: {{ .auth.existingSecret }}
+key: {{ .auth.existingSecretKey | required "existingSecretKey is required when auth.existingSecret is set" }}
+{{- else -}}
+name: {{ include "citadel-stack.componentName" (dict "root" .root "component" (printf "%s-token" .component)) }}
+key: token
+{{- end -}}
+{{- end }}

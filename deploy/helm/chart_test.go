@@ -10,9 +10,12 @@ package helm
 
 import (
 	"bytes"
+	"encoding/base64"
 	"errors"
 	"io"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -44,10 +47,31 @@ func (o object) id() string { return o.Kind + "/" + o.Metadata.Name }
 // rendered objects, or the standard error of helm when the render fails.
 func render(t *testing.T, sets ...string) ([]object, string) {
 	t.Helper()
-	args := []string{"template", release, chartDir}
+	var args []string
 	for _, s := range sets {
 		args = append(args, "--set", s)
 	}
+	return renderArgs(t, args...)
+}
+
+// renderValues is render with a values file, which replaces a default map
+// where --set merges into it.
+func renderValues(t *testing.T, values string) []object {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "values.yaml")
+	if err := os.WriteFile(path, []byte(values), 0o600); err != nil {
+		t.Fatalf("write values: %v", err)
+	}
+	objects, stderr := renderArgs(t, "--values", path)
+	if stderr != "" {
+		t.Fatalf("helm template failed: %s", stderr)
+	}
+	return objects
+}
+
+func renderArgs(t *testing.T, extra ...string) ([]object, string) {
+	t.Helper()
+	args := append([]string{"template", release, chartDir}, extra...)
 	cmd := exec.Command("helm", args...)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
@@ -139,7 +163,11 @@ func TestChart_DefaultValues_RendersEveryService(t *testing.T) {
 		"Deployment/rel-rabbitmq",
 		"Deployment/rel-wiremock",
 		"Job/rel-ae-policy",
+		"NetworkPolicy/rel-event-capture",
+		"NetworkPolicy/rel-event-trigger",
 		"Secret/rel-app-db-auth",
+		"Secret/rel-event-capture-token",
+		"Secret/rel-event-trigger-token",
 		"Secret/rel-rabbitmq-auth",
 		"Service/rel-app-db",
 		"Service/rel-event-capture",
@@ -179,6 +207,10 @@ func TestChart_ServicesDisabled_RendersOnlySidecarsAndHook(t *testing.T) {
 		"Deployment/rel-event-capture",
 		"Deployment/rel-event-trigger",
 		"Job/rel-ae-policy",
+		"NetworkPolicy/rel-event-capture",
+		"NetworkPolicy/rel-event-trigger",
+		"Secret/rel-event-capture-token",
+		"Secret/rel-event-trigger-token",
 		"Service/rel-event-capture",
 		"Service/rel-event-trigger",
 	}
@@ -193,6 +225,10 @@ func TestChart_ServicesAndHookDisabled_RendersOnlySidecars(t *testing.T) {
 	want := []string{
 		"Deployment/rel-event-capture",
 		"Deployment/rel-event-trigger",
+		"NetworkPolicy/rel-event-capture",
+		"NetworkPolicy/rel-event-trigger",
+		"Secret/rel-event-capture-token",
+		"Secret/rel-event-trigger-token",
 		"Service/rel-event-capture",
 		"Service/rel-event-trigger",
 	}
@@ -306,6 +342,16 @@ func TestChart_RequiredValueMissing_FailsTheRender(t *testing.T) {
 			sets: []string{"rabbitmq.enabled=false", "rabbitmq.existingSecret=shared-broker"},
 			want: "rabbitmq.managementUrl is required when rabbitmq.enabled is false and aePolicy.enabled is true",
 		},
+		{
+			name: "a network policy without a client label",
+			sets: []string{"networkPolicy.clientLabels=null"},
+			want: "networkPolicy.clientLabels needs at least one label",
+		},
+		{
+			name: "an existing token secret without a key",
+			sets: []string{"eventCapture.auth.existingSecret=team-tokens", "eventCapture.auth.existingSecretKey="},
+			want: "existingSecretKey is required when auth.existingSecret is set",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -325,4 +371,204 @@ func TestChart_ExistingBrokerWithoutHook_NeedsNoManagementURL(t *testing.T) {
 	if stderr != "" {
 		t.Errorf("the render failed without the hook: %s", stderr)
 	}
+}
+
+// sidecars are the two components behind the bearer token of SDD section 3.3,
+// with the env var that each one reads.
+var sidecars = []struct{ component, env, values string }{
+	{"event-trigger", "EVENT_TRIGGER_TOKEN", "eventTrigger"},
+	{"event-capture", "EVENT_CAPTURE_TOKEN", "eventCapture"},
+}
+
+// secretToken returns the decoded token of a rendered Secret.
+func secretToken(t *testing.T, secret object) string {
+	t.Helper()
+	encoded, _ := secret.Data["token"].(string)
+	decoded, err := base64.StdEncoding.DecodeString(encoded)
+	if err != nil {
+		t.Fatalf("%s holds no base64 token: %v", secret.id(), err)
+	}
+	return string(decoded)
+}
+
+// tokenRef returns the Secret name and key that a Deployment reads env from.
+func tokenRef(t *testing.T, deployment object, env string) (string, string) {
+	t.Helper()
+	var d struct {
+		Spec struct {
+			Template struct {
+				Spec struct {
+					Containers []struct {
+						Env []struct {
+							Name      string `yaml:"name"`
+							ValueFrom struct {
+								SecretKeyRef struct {
+									Name string `yaml:"name"`
+									Key  string `yaml:"key"`
+								} `yaml:"secretKeyRef"`
+							} `yaml:"valueFrom"`
+						} `yaml:"env"`
+					} `yaml:"containers"`
+				} `yaml:"spec"`
+			} `yaml:"template"`
+		} `yaml:"spec"`
+	}
+	if err := yaml.Unmarshal([]byte(deployment.raw), &d); err != nil {
+		t.Fatalf("decode %s: %v", deployment.id(), err)
+	}
+	for _, c := range d.Spec.Template.Spec.Containers {
+		for _, e := range c.Env {
+			if e.Name == env {
+				return e.ValueFrom.SecretKeyRef.Name, e.ValueFrom.SecretKeyRef.Key
+			}
+		}
+	}
+	t.Fatalf("%s sets no %s", deployment.id(), env)
+	return "", ""
+}
+
+func TestChart_DefaultValues_GeneratesATokenPerSidecar(t *testing.T) {
+	objects := mustRender(t)
+
+	tokens := map[string]bool{}
+	for _, s := range sidecars {
+		secret := find(t, objects, "Secret/rel-"+s.component+"-token")
+		token := secretToken(t, secret)
+		if len(token) < 32 {
+			t.Errorf("%s holds a token of %d characters, want at least 32", secret.id(), len(token))
+		}
+		tokens[token] = true
+
+		name, key := tokenRef(t, find(t, objects, "Deployment/rel-"+s.component), s.env)
+		if name != secret.Metadata.Name || key != "token" {
+			t.Errorf("%s reads %s from %s/%s, want %s/token", s.component, s.env, name, key, secret.Metadata.Name)
+		}
+	}
+	if len(tokens) != len(sidecars) {
+		t.Error("the two sidecars share one generated token, want one token each")
+	}
+}
+
+func TestChart_TokenValue_IsWrittenToTheSecret(t *testing.T) {
+	for _, s := range sidecars {
+		objects := mustRender(t, s.values+".auth.token=given-token")
+		if got := secretToken(t, find(t, objects, "Secret/rel-"+s.component+"-token")); got != "given-token" {
+			t.Errorf("%s token = %q, want the given value", s.component, got)
+		}
+	}
+}
+
+func TestChart_ExistingTokenSecret_ReadsItAndRendersNoSecret(t *testing.T) {
+	for _, s := range sidecars {
+		objects := mustRender(t, s.values+".auth.existingSecret=team-tokens", s.values+".auth.existingSecretKey="+s.component)
+		for _, o := range objects {
+			if o.id() == "Secret/rel-"+s.component+"-token" {
+				t.Errorf("the chart renders %s next to the existing Secret", o.id())
+			}
+		}
+		name, key := tokenRef(t, find(t, objects, "Deployment/rel-"+s.component), s.env)
+		if name != "team-tokens" || key != s.component {
+			t.Errorf("%s reads %s from %s/%s, want team-tokens/%s", s.component, s.env, name, key, s.component)
+		}
+	}
+}
+
+// policyPeers returns the pod label sets and the ports of the ingress rules.
+func policyPeers(t *testing.T, policy object) ([]map[string]string, []int) {
+	t.Helper()
+	var p struct {
+		Spec struct {
+			PodSelector struct {
+				MatchLabels map[string]string `yaml:"matchLabels"`
+			} `yaml:"podSelector"`
+			PolicyTypes []string `yaml:"policyTypes"`
+			Ingress     []struct {
+				From []struct {
+					PodSelector *struct {
+						MatchLabels map[string]string `yaml:"matchLabels"`
+					} `yaml:"podSelector"`
+					NamespaceSelector any `yaml:"namespaceSelector"`
+					IPBlock           any `yaml:"ipBlock"`
+				} `yaml:"from"`
+				Ports []struct {
+					Port int `yaml:"port"`
+				} `yaml:"ports"`
+			} `yaml:"ingress"`
+		} `yaml:"spec"`
+	}
+	if err := yaml.Unmarshal([]byte(policy.raw), &p); err != nil {
+		t.Fatalf("decode %s: %v", policy.id(), err)
+	}
+	if !slices.Equal(p.Spec.PolicyTypes, []string{"Ingress"}) {
+		t.Errorf("%s policyTypes = %v, want [Ingress]", policy.id(), p.Spec.PolicyTypes)
+	}
+	var peers []map[string]string
+	var ports []int
+	for _, rule := range p.Spec.Ingress {
+		for _, from := range rule.From {
+			if from.PodSelector == nil || from.NamespaceSelector != nil || from.IPBlock != nil {
+				t.Errorf("%s admits a peer that is not a pod of the namespace: %+v", policy.id(), from)
+				continue
+			}
+			peers = append(peers, from.PodSelector.MatchLabels)
+		}
+		for _, port := range rule.Ports {
+			ports = append(ports, port.Port)
+		}
+	}
+	return peers, ports
+}
+
+func TestChart_NetworkPolicy_AdmitsOnlyLabelledClientsOnTheServicePort(t *testing.T) {
+	client := map[string]string{"citadel.io/client": "true"}
+	wiremock := map[string]string{"app.kubernetes.io/name": "rel-wiremock", "app.kubernetes.io/instance": "rel"}
+
+	tests := []struct {
+		name      string
+		values    string
+		component string
+		want      []map[string]string
+	}{
+		{"trigger with the chart WireMock", "", "event-trigger", []map[string]string{client, wiremock}},
+		{"capture with the chart WireMock", "", "event-capture", []map[string]string{client}},
+		{"trigger without the chart WireMock", "wiremock: {enabled: false}", "event-trigger", []map[string]string{client}},
+		{"a custom client label", `networkPolicy: {clientLabels: {"citadel.io/client": null, team: a}}`, "event-trigger", []map[string]string{{"team": "a"}, wiremock}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			policy := find(t, renderValues(t, tt.values), "NetworkPolicy/rel-"+tt.component)
+			peers, ports := policyPeers(t, policy)
+			if len(peers) != len(tt.want) {
+				t.Fatalf("peers = %v, want %v", peers, tt.want)
+			}
+			for i := range peers {
+				if !mapsEqual(peers[i], tt.want[i]) {
+					t.Errorf("peer %d = %v, want %v", i, peers[i], tt.want[i])
+				}
+			}
+			if !slices.Equal(ports, []int{8080}) {
+				t.Errorf("ports = %v, want [8080]", ports)
+			}
+		})
+	}
+}
+
+func TestChart_NetworkPolicyDisabled_RendersNoPolicy(t *testing.T) {
+	for _, o := range mustRender(t, "networkPolicy.enabled=false") {
+		if o.Kind == "NetworkPolicy" {
+			t.Errorf("%s renders with networkPolicy.enabled=false", o.id())
+		}
+	}
+}
+
+func mapsEqual(a, b map[string]string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for k, v := range a {
+		if b[k] != v {
+			return false
+		}
+	}
+	return true
 }

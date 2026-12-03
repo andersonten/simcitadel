@@ -926,9 +926,14 @@ func checkConformance(ctx context.Context, cfg *config.CitadelConfig, client *ht
 		return nil
 	}
 	captureURL := strings.TrimRight(cfg.Targets.EventCapture.URL, "/") + "/captured"
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, captureURL, nil)
+	if err != nil {
+		return &EnvironmentError{Msg: fmt.Sprintf("%s check: build request: %v", checkNameConformance, err)}
+	}
+	cfg.Targets.EventCapture.Authorize(req)
 
 	var messages []map[string]any
-	if _, err := readCheckJSON(ctx, client, checkNameConformance, http.MethodGet, captureURL, nil, &messages); err != nil {
+	if _, err := runCheckRequest(client, checkNameConformance, req, &messages); err != nil {
 		return err
 	}
 
@@ -1190,7 +1195,11 @@ func collectBundleData(ctx context.Context, rc RunConfig, runID string, scenario
 
 	if rc.Config.Targets.EventCapture != nil && rc.Config.Targets.EventCapture.URL != "" {
 		captureURL := strings.TrimRight(rc.Config.Targets.EventCapture.URL, "/")
-		raw := fetchJSON(ctx, client, captureURL+"/captured")
+		var raw any
+		if req, err := http.NewRequestWithContext(ctx, http.MethodGet, captureURL+"/captured", nil); err == nil {
+			rc.Config.Targets.EventCapture.Authorize(req)
+			raw = readJSONBody(client, req)
+		}
 		if arr, ok := raw.([]any); ok {
 			for _, item := range arr {
 				if m, ok := item.(map[string]any); ok {

@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -10,6 +11,8 @@ import (
 	"time"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/andersonten/simcitadel/internal/bearer"
 )
 
 // CitadelConfig holds the full configuration from a citadel.yaml file.
@@ -120,11 +123,35 @@ func (w *WireMockTarget) AdminBase() string {
 // EventTriggerTarget holds the event trigger service address.
 type EventTriggerTarget struct {
 	URL string `yaml:"url"`
+
+	// Token is the bearer token of SDD section 3.3. It must equal
+	// EVENT_TRIGGER_TOKEN of the service, and it must be a ${VAR} reference.
+	Token string `yaml:"token"`
+}
+
+// Authorize adds the bearer token of the target to req. A nil target and an
+// empty token add nothing.
+func (t *EventTriggerTarget) Authorize(req *http.Request) {
+	if t != nil {
+		bearer.Set(req, t.Token)
+	}
 }
 
 // EventCaptureTarget holds the event capture service address.
 type EventCaptureTarget struct {
 	URL string `yaml:"url"`
+
+	// Token is the bearer token of SDD section 3.3. It must equal
+	// EVENT_CAPTURE_TOKEN of the service, and it must be a ${VAR} reference.
+	Token string `yaml:"token"`
+}
+
+// Authorize adds the bearer token of the target to req. A nil target and an
+// empty token add nothing.
+func (t *EventCaptureTarget) Authorize(req *http.Request) {
+	if t != nil {
+		bearer.Set(req, t.Token)
+	}
 }
 
 // RabbitMQTarget holds the RabbitMQ connection addresses.
@@ -712,8 +739,8 @@ var knownNestedKeys = map[string]map[string]bool{
 	"environment":             {"name": true, "namePrefix": true, "allowReset": true},
 	"reset":                   {"queuePrefix": true},
 	"targets.wiremock":        {"url": true, "adminUrl": true},
-	"targets.event-trigger":   {"url": true},
-	"targets.event-capture":   {"url": true},
+	"targets.event-trigger":   {"url": true, "token": true},
+	"targets.event-capture":   {"url": true, "token": true},
 	"targets.rabbitmq":        {"amqpUrl": true, "managementUrl": true},
 	"targets.app":             {"url": true, "graphqlPath": true, "readinessPath": true, "auth": true},
 	"targets.app-db":          {"driver": true, "dsn": true, "inbox": true},

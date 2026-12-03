@@ -96,6 +96,13 @@ func LoadWireMockStubs(ctx context.Context, cfg *config.CitadelConfig, httpClien
 		return err
 	}
 
+	if cfg.Targets.EventTrigger != nil {
+		mappings, err = authorizeTriggerWebhooks(cfg.Targets.EventTrigger.Token, mappings)
+		if err != nil {
+			return err
+		}
+	}
+
 	bodyFiles, err := readBodyFiles(dir)
 	if err != nil {
 		return err
@@ -363,6 +370,120 @@ func resolveBodyFileInActions(dir string, raw json.RawMessage) (json.RawMessage,
 		return nil, false, fmt.Errorf("re-encode actions after bodyFile resolution: %w", err)
 	}
 	return result, true, nil
+}
+
+// triggerWebhookPaths are the event trigger paths that a closed-loop webhook of
+// SDD section 3.1 calls.
+var triggerWebhookPaths = []string{"/publish", "/publish-sequence"}
+
+// authorizeTriggerWebhooks adds the event trigger token of SDD section 3.3 to
+// every webhook that calls a path in triggerWebhookPaths. WireMock sends the
+// webhook, so the token must travel inside the mapping. A webhook that sets its
+// own Authorization header keeps it. An empty token changes nothing.
+func authorizeTriggerWebhooks(token string, mappings []json.RawMessage) ([]json.RawMessage, error) {
+	if token == "" {
+		return mappings, nil
+	}
+	out := make([]json.RawMessage, 0, len(mappings))
+	for _, raw := range mappings {
+		var mapping map[string]json.RawMessage
+		if err := json.Unmarshal(raw, &mapping); err != nil {
+			out = append(out, raw)
+			continue
+		}
+		changed := false
+		for _, key := range []string{"postServeActions", "serveEventListeners"} {
+			actions, ok := mapping[key]
+			if !ok {
+				continue
+			}
+			authorized, didChange, err := authorizeTriggerActions(token, actions)
+			if err != nil {
+				return nil, err
+			}
+			if didChange {
+				mapping[key] = authorized
+				changed = true
+			}
+		}
+		if !changed {
+			out = append(out, raw)
+			continue
+		}
+		encoded, err := json.Marshal(mapping)
+		if err != nil {
+			return nil, fmt.Errorf("re-encode the mapping after the webhook token: %w", err)
+		}
+		out = append(out, encoded)
+	}
+	return out, nil
+}
+
+// authorizeTriggerActions is authorizeTriggerWebhooks for one action array.
+func authorizeTriggerActions(token string, raw json.RawMessage) (json.RawMessage, bool, error) {
+	var actions []map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &actions); err != nil {
+		return raw, false, nil
+	}
+	changed := false
+	for i, action := range actions {
+		var name string
+		if err := json.Unmarshal(action["name"], &name); err != nil || name != "webhook" {
+			continue
+		}
+		var params map[string]any
+		if err := json.Unmarshal(action["parameters"], &params); err != nil {
+			continue
+		}
+		address, _ := params["url"].(string)
+		if !callsTrigger(address) {
+			continue
+		}
+		headers, _ := params["headers"].(map[string]any)
+		if headers == nil {
+			headers = map[string]any{}
+		}
+		if hasHeader(headers, "Authorization") {
+			continue
+		}
+		headers["Authorization"] = "Bearer " + token
+		params["headers"] = headers
+		encoded, err := json.Marshal(params)
+		if err != nil {
+			return nil, false, fmt.Errorf("re-encode webhook parameters: %w", err)
+		}
+		actions[i]["parameters"] = encoded
+		changed = true
+	}
+	if !changed {
+		return raw, false, nil
+	}
+	result, err := json.Marshal(actions)
+	if err != nil {
+		return nil, false, fmt.Errorf("re-encode actions after the webhook token: %w", err)
+	}
+	return result, true, nil
+}
+
+// callsTrigger reports whether a webhook URL ends in an event trigger path. The
+// URL can hold a template, so the check reads the text and does not parse it.
+func callsTrigger(address string) bool {
+	path, _, _ := strings.Cut(address, "?")
+	for _, suffix := range triggerWebhookPaths {
+		if strings.HasSuffix(path, suffix) {
+			return true
+		}
+	}
+	return false
+}
+
+func hasHeader(headers map[string]any, name string) bool {
+	for key := range headers {
+		if strings.EqualFold(key, name) {
+			return true
+		}
+	}
+	return false
 }
 
 // putBodyFile uploads one response body.

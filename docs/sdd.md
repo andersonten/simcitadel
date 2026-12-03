@@ -118,14 +118,37 @@ helper so this is one command rather than six terminals.
 
 ### 3.3 Trust and network boundaries
 
-The event trigger is an unauthenticated "publish anything to the broker"
-endpoint. This is acceptable only because it is never routable from outside the
-environment:
+The event trigger is a "publish anything to the broker" endpoint, and the
+capture service gives any caller every captured message. Neither one is ever
+routable from outside the environment:
 
 - Compose: published on `127.0.0.1` only, never `0.0.0.0`.
 - Kubernetes: `ClusterIP`, no Ingress, reached by port-forward.
 - The Helm chart has no value that can expose it. There is no `ingress.enabled`
   key to set by accident.
+
+Inside a shared cluster, every pod can reach a `ClusterIP`. Two more controls
+close that gap.
+
+**Bearer token.** The trigger reads `EVENT_TRIGGER_TOKEN` and the capture
+service reads `EVENT_CAPTURE_TOKEN`. With a token set, every endpoint except
+`/health` needs `Authorization: Bearer <token>`, and a missing or wrong token
+gets 401. The services compare a SHA-256 digest of the two values in constant
+time. They never log the token. With no token, the behavior does not change,
+and compose keeps both tokens empty by default.
+
+The CLI sends `targets.event-trigger.token` and `targets.event-capture.token`
+of §5.1 on every call to these services. The stub loader of §4.2 also adds the
+trigger token to each WireMock webhook whose URL ends in `/publish` or
+`/publish-sequence`, because WireMock sends that call and not the CLI. A
+webhook with its own `Authorization` header keeps it. The trigger token is
+then part of the WireMock mappings, and any client of the WireMock admin API
+can read it.
+
+**NetworkPolicy.** The chart of §11.2 admits ingress to each sidecar only from
+pods with the client label, and to the trigger also from the chart WireMock.
+`kubectl port-forward` reaches the pod through the kubelet, so `citadel
+forward` does not need the label.
 
 ### 3.4 Configuration discipline
 
@@ -592,9 +615,11 @@ targets:
     url:      http://127.0.0.1:9090
     adminUrl: http://127.0.0.1:9090/__admin
   event-trigger:
-    url: http://127.0.0.1:8081
+    url:   http://127.0.0.1:8081
+    token: "${EVENT_TRIGGER_TOKEN}"   # Optional. The bearer token of §3.3
   event-capture:
-    url: http://127.0.0.1:8082
+    url:   http://127.0.0.1:8082
+    token: "${EVENT_CAPTURE_TOKEN}"   # Optional. The bearer token of §3.3
   rabbitmq:
     amqpUrl:       "amqp://${RABBITMQ_USER}:${RABBITMQ_PASSWORD}@127.0.0.1:5672/"
     managementUrl: http://127.0.0.1:15672
@@ -755,6 +780,10 @@ redaction is specified in §12.2.
 The same rule applies to `contracts.backstage.token`. It also applies to an
 `introspect` header whose name contains `authorization`, `token`, `secret`,
 `password`, `key` or `cookie`.
+
+It also applies to `targets.event-trigger.token` and
+`targets.event-capture.token`. A token with no default value can use
+`${VAR:-}`, so the same config works with and without a token.
 
 ---
 
@@ -1474,6 +1503,10 @@ are choosing not to have:
 
 Profiles: default, `outbox`, `cdc-postgres`, `cdc-sqlserver`.
 
+The file passes `EVENT_TRIGGER_TOKEN` and `EVENT_CAPTURE_TOKEN` from the shell
+to the sidecars, and the default is empty, so the tokens of §3.3 stay off. The
+reference `citadel.yaml` reads the same two variables.
+
 ### 11.2 Helm
 
 One chart, `deploy/helm/citadel-stack`, into the shared cluster's `default`
@@ -1504,6 +1537,18 @@ namespace.
   public. Add a pull secret only for a private mirror.
 - `rabbitmq.enabled`, `wiremock.enabled` and `appDb.enabled` default to `true`.
   Each one set to `false` removes that service from the release.
+- `eventTrigger.auth` and `eventCapture.auth` set the bearer token of §3.3.
+  `auth.token` gives the value, and `auth.existingSecret` with
+  `auth.existingSecretKey` names a Secret that holds it. With neither value,
+  the chart generates a random token into the Secret
+  `<release>-event-trigger-token` or `<release>-event-capture-token`, under the
+  key `token`. A `lookup` keeps that token across upgrades. A change of the
+  token needs a restart of the sidecar pods.
+- `networkPolicy.enabled` defaults to `true`. One NetworkPolicy per sidecar
+  admits ingress on port 8080 only from pods with every label of
+  `networkPolicy.clientLabels`. The default label is `citadel.io/client: "true"`.
+  The trigger policy also admits the chart WireMock. A WireMock of the platform
+  needs the client label.
 
 **Sidecars only.** A platform can give each environment its own broker,
 WireMock and database, for example a preview environment per pull request.
@@ -1583,6 +1628,7 @@ remediation sentence on failure. The value is entirely in the remediation text.
 |--|--|
 | Config parses, all `${VAR}` resolved | Which variable is unset |
 | Every target reachable | Which one, and the address tried |
+| Sidecar bearer tokens agree (§3.3) | Which side holds a token that the other side lacks, or that the service rejects the token |
 | Hydra token acquires | Whether credentials are missing or rejected, and the granted scopes |
 | Spy queues bound | Which exchange is missing, and that the app may still be starting |
 | Alternate-exchange policy present | The `PUT` to apply it, with the configured vhost and names |

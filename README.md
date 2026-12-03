@@ -303,6 +303,18 @@ value of `environment.name` in `citadel.yaml`. The compose default is `local`.
 `docs/sdd.md` section 4.9 gives the SQL and the request that mark an existing
 database and broker. Run `citadel doctor` to see the verdict of each check.
 
+### Sidecar tokens
+
+The event trigger and the event capture accept an optional bearer token. Set
+`EVENT_TRIGGER_TOKEN` and `EVENT_CAPTURE_TOKEN` on the services, and set the
+same values in `targets.event-trigger.token` and `targets.event-capture.token`
+as `${VAR}` references. With a token, every endpoint except `/health` answers
+401 to a request without it. The CLI sends the token on every call, and it adds
+the trigger token to each WireMock webhook that calls `/publish`.
+
+Compose keeps both tokens empty by default. The Helm chart always sets them.
+`citadel doctor` fails at exit 3 when a token is set on one side only.
+
 ## Scenario file format
 
 A scenario is a YAML file with these sections:
@@ -366,6 +378,12 @@ An environment that already has a broker, a WireMock and a database can install
 the event trigger and the event capture only. Set `rabbitmq.enabled`,
 `wiremock.enabled` and `appDb.enabled` to `false`. The "Sidecars only" section
 of [docs/integration-guide.md](docs/integration-guide.md) gives the values.
+
+The chart generates a bearer token for each sidecar into a Secret, and a
+NetworkPolicy admits only pods with the label `citadel.io/client: "true"`. Put
+the label on a pod that runs `citadel`. The app calls neither sidecar, so it
+needs no label. `citadel forward` does not need it. The install notes
+give the `kubectl get secret` commands that read the tokens.
 
 ## Design documentation
 

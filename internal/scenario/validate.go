@@ -1152,6 +1152,16 @@ func ValidateConfigSecrets(cfg *config.CitadelConfig) []error {
 			errs = append(errs, fmt.Errorf("targets.upstream-shadow: dsn contains a literal value; use a ${VAR} reference"))
 		}
 	}
+	if source.Targets.EventTrigger != nil && source.Targets.EventTrigger.Token != "" {
+		if !strings.Contains(source.Targets.EventTrigger.Token, "${") {
+			errs = append(errs, fmt.Errorf("targets.event-trigger: token contains a literal value; use a ${VAR} reference"))
+		}
+	}
+	if source.Targets.EventCapture != nil && source.Targets.EventCapture.Token != "" {
+		if !strings.Contains(source.Targets.EventCapture.Token, "${") {
+			errs = append(errs, fmt.Errorf("targets.event-capture: token contains a literal value; use a ${VAR} reference"))
+		}
+	}
 	errs = append(errs, contractSecretErrors(source.Contracts)...)
 	return errs
 }
