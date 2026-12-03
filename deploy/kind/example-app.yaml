@@ -1,0 +1,102 @@
+# The application under test of the kind acceptance run. It is the example app
+# of cmd/example-app with the settings of the app service in
+# deploy/compose/docker-compose.yml. The names assume the release e2e.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: example-app
+  labels:
+    app.kubernetes.io/name: example-app
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: example-app
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: example-app
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: example-app
+          image: citadel-e2e/example-app:e2e
+          imagePullPolicy: Never
+          env:
+            - name: DB_USER
+              valueFrom:
+                secretKeyRef:
+                  name: e2e-app-db-auth
+                  key: username
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: e2e-app-db-auth
+                  key: password
+            - name: DB_NAME
+              valueFrom:
+                secretKeyRef:
+                  name: e2e-app-db-auth
+                  key: database
+            - name: EXAMPLE_APP_DB_DSN
+              value: "postgres://$(DB_USER):$(DB_PASSWORD)@e2e-app-db:5432/$(DB_NAME)?sslmode=disable"
+            - name: EXAMPLE_APP_AMQP_URL
+              valueFrom:
+                secretKeyRef:
+                  name: e2e-rabbitmq-auth
+                  key: amqp-url
+            - name: EXAMPLE_APP_UPSTREAM_GRAPHQL_URL
+              value: http://e2e-wiremock:8080/graphql
+            - name: EXAMPLE_APP_INBOUND_ADDITIONAL_ROUTING_KEYS
+              value: Journal.Article-Task-Assigned.#
+          ports:
+            - containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: 8080
+            periodSeconds: 5
+          securityContext:
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          resources:
+            requests:
+              cpu: 50m
+              memory: 32Mi
+            limits:
+              cpu: 500m
+              memory: 128Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: example-app
+spec:
+  selector:
+    app.kubernetes.io/name: example-app
+  ports:
+    - port: 8080
+      targetPort: 8080
+---
+# The closed-loop mapping of examples/reference calls
+# http://event-trigger:8080/publish, the compose service name. The chart names
+# the Service e2e-event-trigger, so this alias selects the same pod.
+apiVersion: v1
+kind: Service
+metadata:
+  name: event-trigger
+spec:
+  selector:
+    app.kubernetes.io/name: e2e-event-trigger
+    app.kubernetes.io/instance: e2e
+  ports:
+    - port: 8080
+      targetPort: 8080

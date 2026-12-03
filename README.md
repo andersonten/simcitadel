@@ -91,12 +91,17 @@ identity comes from the release process.
 
 ### Container images
 
-The sidecars publish to GHCR for `linux/amd64` and `linux/arm64`:
+The sidecars and the CLI publish to GHCR for `linux/amd64` and `linux/arm64`:
 
 ```bash
 docker pull ghcr.io/andersonten/event-trigger:latest
 docker pull ghcr.io/andersonten/event-capture:latest
+docker pull ghcr.io/andersonten/citadel:latest
 ```
+
+The CLI image runs scenarios from a CI job or from the `helm test` pod of the
+chart. The "Run in CI" section of
+[docs/integration-guide.md](docs/integration-guide.md) gives both forms.
 
 Pin a release tag rather than `latest` in a compose file that a team shares.
 
@@ -362,6 +367,7 @@ behind the `integration` build tag, so `go test ./...` does not trigger it.
 | `citadel`          | Build the CLI binary with the build identity                    |
 | `test-integration` | Run the container-backed tests                                  |
 | `test-chart`       | Lint the Helm chart and run its render tests. Needs helm        |
+| `kind-e2e`         | Run the reference scenarios with `helm test` in a kind cluster  |
 | `stack-up`         | Start the compose stack and wait for healthy                    |
 | `stack-down`       | Stop the stack and remove volumes                               |
 | `stack-verify`     | Start, assert healthy, then stop                                |

@@ -741,6 +741,123 @@ Add `targets.debezium-outbox` to the cluster `citadel.yaml`, then run
 `citadel doctor`. Doctor names the level, the role or the slot that is
 missing.
 
+Debezium exits while the outbox table does not exist. An init container of the
+chart therefore polls until the application creates the table. Set
+`debezium.waitForTable.table` when the outbox table has another name. Until the
+table exists, the Debezium pod is not ready. A `helm install --wait` before the
+application exists therefore does not end. Install the application first, or
+install the chart without `--wait`.
+
+## Run in CI
+
+The image `ghcr.io/andersonten/citadel` holds the CLI. It runs as a non-root
+user and holds no shell. A pipeline can run the scenarios in two ways.
+
+### Inside the cluster with helm test
+
+The chart holds an optional test pod. It runs `citadel run` beside the
+application and reaches every service by its service name, so it needs no
+port-forward. The exit code of `citadel` is the result of the pod, and
+`helm test` fails on any code other than 0.
+
+Put the pack into ConfigMaps. A ConfigMap holds no directory, so create one
+ConfigMap for each directory:
+
+```bash
+kubectl create configmap team-a-config --from-file=citadel.yaml=simulation/citadel.yaml
+kubectl create configmap team-a-scenarios --from-file=simulation/scenarios
+kubectl create configmap team-a-payloads --from-file=simulation/payloads
+kubectl create configmap team-a-wiremock --from-file=simulation/wiremock/mappings
+```
+
+Enable the test pod and list the scenarios:
+
+```yaml
+citadelTest:
+  enabled: true
+  config:
+    configMap: team-a-config
+  pack:
+    - configMap: team-a-scenarios
+      path: scenarios
+    - configMap: team-a-payloads
+      path: payloads
+    - configMap: team-a-wiremock
+      path: wiremock/mappings
+  scenarios:
+    - scenarios/order-created-happy-path.yaml
+  env:
+    - name: APP_URL
+      value: http://my-service:8080
+```
+
+The chart sets the addresses and the tokens of its own services, so a
+`citadel.yaml` that reads `${WIREMOCK_URL}`, `${EVENT_TRIGGER_URL}` and the
+other variables of `.env.example` works with no change. Set `APP_URL` and each
+other variable that the chart does not know in `citadelTest.env`.
+
+A WireMock webhook calls the trigger by its address in the mapping. In the
+cluster, that is `http://<release>-event-trigger:8080`. A mapping from the
+compose stack names `http://event-trigger:8080`, so give the trigger pod a
+Service with that name, or change the URL in the mapping.
+
+Run the scenarios after the deploy:
+
+```bash
+helm test my-env --timeout 10m
+kubectl logs my-env-citadel-test
+```
+
+The log holds the JSON event stream of the run. The pod writes the JUnit
+report to `/work/junit.xml` in `citadelTest.workVolume`. The default volume is
+an `emptyDir`, so the report goes away with the pod.
+
+### From the pipeline runner
+
+A runner that reaches the services can run the image directly. This GitHub
+Actions job runs the scenarios after a deploy:
+
+```yaml
+jobs:
+  scenarios:
+    runs-on: ubuntu-latest
+    needs: deploy
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run the scenarios
+        run: |
+          set +e
+          docker run --rm --network host \
+            -v "$PWD/simulation:/pack" -w /pack \
+            --env-file ci.env \
+            ghcr.io/andersonten/citadel:0.2.0 \
+            run --config citadel.yaml --junit /pack/junit.xml \
+            scenarios/order-created-happy-path.yaml
+          code=$?
+          case "$code" in
+            0) echo "Every scenario passed." ;;
+            1) echo "::error title=Scenario failed::The application does not do what a scenario expects." ;;
+            3|5) echo "::error title=Environment problem::citadel exited $code. The environment is not ready, so this is not an application failure." ;;
+            *) echo "::error title=citadel exited $code::Read the step log." ;;
+          esac
+          exit "$code"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: junit
+          path: simulation/junit.xml
+```
+
+The exit code tells the application failure from the environment problem:
+
+- Exit 1 means a step or an assertion failed. That is an application failure.
+- Exit 3 means the environment is not ready, for example a target that does
+  not answer. Exit 5 means another run holds the environment lock. Both are
+  environment problems, and a retry can pass.
+- Exit 2 means invalid input, for example a scenario that does not parse.
+
+The README lists every exit code.
+
 ## Checklist for a new team
 
 1. Create `simulation/` with the subdirectories listed above.

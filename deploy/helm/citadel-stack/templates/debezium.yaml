@@ -39,6 +39,52 @@ spec:
       {{- include "citadel-stack.imagePullSecrets" . | nindent 6 }}
       securityContext:
         {{- include "citadel-stack.podSecurityContext" .Values.debezium.podSecurityContext | nindent 8 }}
+      {{- with .Values.debezium.waitForTable }}
+      {{- if .enabled }}
+      initContainers:
+        - name: wait-for-table
+          image: "{{ .image.repository }}:{{ .image.tag }}"
+          imagePullPolicy: {{ .image.pullPolicy }}
+          command:
+            - sh
+            - -c
+            - |
+              until [ "$(psql -X -tA -c "SELECT to_regclass('$TABLE') IS NOT NULL")" = "t" ]; do
+                echo "wait for the table $TABLE"
+                sleep 2
+              done
+          env:
+            - name: TABLE
+              value: {{ .table | quote }}
+            - name: PGHOST
+              value: {{ $db.host | default (include "citadel-stack.componentName" (dict "root" $ "component" "app-db")) | quote }}
+            - name: PGPORT
+              value: {{ $db.port | quote }}
+            - name: PGDATABASE
+              value: {{ $db.name | default $.Values.appDb.auth.database | quote }}
+            - name: PGSSLMODE
+              value: {{ $db.sslmode | quote }}
+            - name: PGUSER
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $dbSecret }}
+                  key: {{ $db.usernameKey }}
+            - name: PGPASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $dbSecret }}
+                  key: {{ $db.passwordKey }}
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              cpu: 100m
+              memory: 64Mi
+          securityContext:
+            {{- include "citadel-stack.containerSecurityContext" $ | nindent 12 }}
+      {{- end }}
+      {{- end }}
       containers:
         - name: debezium
           image: "{{ .Values.debezium.image.repository }}:{{ .Values.debezium.image.tag }}"
