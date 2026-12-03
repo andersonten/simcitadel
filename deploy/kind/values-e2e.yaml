@@ -1,0 +1,47 @@
+# Values of the kind acceptance run. deploy/kind/e2e.sh installs the chart with
+# them as the release e2e. The images come from source with the tag e2e, and
+# kind load puts them on the node, so nothing is pulled.
+environment:
+  # examples/reference/citadel.yaml names the environment local.
+  name: local
+
+eventTrigger:
+  image:
+    repository: citadel-e2e/event-trigger
+    tag: e2e
+    pullPolicy: Never
+
+eventCapture:
+  image:
+    repository: citadel-e2e/event-capture
+    tag: e2e
+    pullPolicy: Never
+
+debezium:
+  enabled: true
+
+citadelTest:
+  enabled: true
+  image:
+    repository: citadel-e2e/citadel
+    tag: e2e
+    pullPolicy: Never
+  config:
+    configMap: e2e-pack-config
+  pack:
+    - configMap: e2e-pack-scenarios
+      path: scenarios
+    - configMap: e2e-pack-payloads
+      path: payloads
+    - configMap: e2e-pack-wiremock-mappings
+      path: wiremock/mappings
+    - configMap: e2e-pack-wiremock-webhooks
+      path: wiremock/webhooks
+    - configMap: e2e-pack-contracts
+      path: contracts
+  scenarios:
+    - scenarios/editorial-assignment-happy-path.yaml
+    - scenarios/closed-loop-task-assignment.yaml
+  env:
+    - name: APP_URL
+      value: http://example-app:8080

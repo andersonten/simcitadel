@@ -363,6 +363,16 @@ func TestChart_RequiredValueMissing_FailsTheRender(t *testing.T) {
 			want: "debezium.broker.host is required when rabbitmq.enabled is false",
 		},
 		{
+			name: "a test pod without a config",
+			sets: []string{"citadelTest.enabled=true", "citadelTest.scenarios[0]=scenarios/a.yaml"},
+			want: "citadelTest.config.configMap is required when citadelTest.enabled is true",
+		},
+		{
+			name: "a test pod without a scenario",
+			sets: []string{"citadelTest.enabled=true", "citadelTest.config.configMap=team-a-config"},
+			want: "citadelTest.scenarios needs at least one scenario path",
+		},
+		{
 			name: "an existing token secret without a key",
 			sets: []string{"eventCapture.auth.existingSecret=team-tokens", "eventCapture.auth.existingSecretKey="},
 			want: "existingSecretKey is required when auth.existingSecret is set",
@@ -617,10 +627,18 @@ func TestChart_DebeziumEnabled_RunsOneInstanceAgainstTheChartServices(t *testing
 		`value: "pe_outbox_slot"`,
 		`value: "public.outbox"`,
 		"readOnlyRootFilesystem: true",
+		"name: wait-for-table",
 	} {
 		if !strings.Contains(deployment.raw, want) {
 			t.Errorf("the Debezium Deployment does not hold %q", want)
 		}
+	}
+}
+
+func TestChart_DebeziumWaitForTableDisabled_RendersNoInitContainer(t *testing.T) {
+	deployment := find(t, mustRender(t, "debezium.enabled=true", "debezium.waitForTable.enabled=false"), "Deployment/rel-debezium")
+	if strings.Contains(deployment.raw, "initContainers") {
+		t.Error("the Debezium Deployment holds an init container with debezium.waitForTable.enabled=false")
 	}
 }
 
@@ -650,5 +668,121 @@ func TestChart_DebeziumExistingServices_ReadsTheExistingSecrets(t *testing.T) {
 		if strings.Contains(deployment.raw, unwanted) {
 			t.Errorf("the Debezium Deployment names the chart service %q with the services disabled", unwanted)
 		}
+	}
+}
+
+// citadelTestSets enables the helm test pod with one pack entry and one
+// scenario.
+var citadelTestSets = []string{
+	"citadelTest.enabled=true",
+	"citadelTest.config.configMap=team-a-config",
+	"citadelTest.pack[0].configMap=team-a-scenarios",
+	"citadelTest.pack[0].path=scenarios",
+	"citadelTest.scenarios[0]=scenarios/happy-path.yaml",
+}
+
+// podEnv returns the environment of the first container of a Pod, by name.
+// A variable from valueFrom maps to the name of its Secret.
+func podEnv(t *testing.T, pod object) map[string]string {
+	t.Helper()
+	containers, _ := pod.Spec["containers"].([]any)
+	if len(containers) == 0 {
+		t.Fatalf("%s has no container", pod.id())
+	}
+	container, _ := containers[0].(map[string]any)
+	env := make(map[string]string)
+	entries, _ := container["env"].([]any)
+	for _, entry := range entries {
+		variable, _ := entry.(map[string]any)
+		name, _ := variable["name"].(string)
+		if _, seen := env[name]; seen {
+			t.Errorf("%s sets %s two times", pod.id(), name)
+		}
+		if value, ok := variable["value"].(string); ok {
+			env[name] = value
+			continue
+		}
+		from, _ := variable["valueFrom"].(map[string]any)
+		ref, _ := from["secretKeyRef"].(map[string]any)
+		secret, _ := ref["name"].(string)
+		env[name] = "secret:" + secret
+	}
+	return env
+}
+
+func TestChart_CitadelTestEnabled_RendersAHelmTestPodThatRunsTheScenarios(t *testing.T) {
+	pod := find(t, mustRender(t, citadelTestSets...), "Pod/rel-citadel-test")
+
+	if hook := pod.Metadata.Annotations["helm.sh/hook"]; hook != "test" {
+		t.Errorf("helm.sh/hook = %q, want test", hook)
+	}
+	if policy := pod.Spec["restartPolicy"]; policy != "Never" {
+		t.Errorf("restartPolicy = %v, want Never, so the exit code of citadel is the result", policy)
+	}
+	for _, want := range []string{
+		`citadel.io/client: "true"`,
+		"- run",
+		"- --config=/pack/citadel.yaml",
+		"- --junit=/work/junit.xml",
+		`- "scenarios/happy-path.yaml"`,
+		"mountPath: /pack/scenarios",
+		"name: team-a-scenarios",
+		"name: team-a-config",
+		"readOnlyRootFilesystem: true",
+	} {
+		if !strings.Contains(pod.raw, want) {
+			t.Errorf("the test pod does not hold %q", want)
+		}
+	}
+
+	env := podEnv(t, pod)
+	for name, want := range map[string]string{
+		"WIREMOCK_URL":            "http://rel-wiremock:8080",
+		"WIREMOCK_ADMIN_URL":      "http://rel-wiremock:8080/__admin",
+		"EVENT_TRIGGER_URL":       "http://rel-event-trigger:8080",
+		"EVENT_TRIGGER_TOKEN":     "secret:rel-event-trigger-token",
+		"EVENT_CAPTURE_URL":       "http://rel-event-capture:8080",
+		"EVENT_CAPTURE_TOKEN":     "secret:rel-event-capture-token",
+		"RABBITMQ_AMQP_URL":       "secret:rel-rabbitmq-auth",
+		"RABBITMQ_MANAGEMENT_URL": "http://rel-rabbitmq:15672",
+		"APP_DB_DSN":              "postgres://$(CITADEL_TEST_APP_DB_USER):$(CITADEL_TEST_APP_DB_PASSWORD)@rel-app-db:5432/$(CITADEL_TEST_APP_DB_NAME)?sslmode=disable",
+	} {
+		if got := env[name]; got != want {
+			t.Errorf("%s = %q, want %q", name, got, want)
+		}
+	}
+}
+
+func TestChart_CitadelTestEnvOverride_ReplacesTheChartValue(t *testing.T) {
+	sets := append(slices.Clone(citadelTestSets),
+		"citadelTest.env[0].name=WIREMOCK_URL",
+		"citadelTest.env[0].value=http://wiremock.platform.svc:8080",
+		"citadelTest.env[1].name=APP_URL",
+		"citadelTest.env[1].value=http://app:8080",
+	)
+	env := podEnv(t, find(t, mustRender(t, sets...), "Pod/rel-citadel-test"))
+
+	if got := env["WIREMOCK_URL"]; got != "http://wiremock.platform.svc:8080" {
+		t.Errorf("WIREMOCK_URL = %q, want the value of citadelTest.env", got)
+	}
+	if got := env["APP_URL"]; got != "http://app:8080" {
+		t.Errorf("APP_URL = %q, want the value of citadelTest.env", got)
+	}
+}
+
+func TestChart_CitadelTestExistingServices_SetsNoChartServiceAddress(t *testing.T) {
+	sets := append(slices.Clone(existingServices), citadelTestSets...)
+	env := podEnv(t, find(t, mustRender(t, sets...), "Pod/rel-citadel-test"))
+
+	for _, name := range []string{"WIREMOCK_URL", "WIREMOCK_ADMIN_URL", "APP_DB_DSN"} {
+		if value, ok := env[name]; ok {
+			t.Errorf("%s = %q with the chart service disabled, want no value", name, value)
+		}
+	}
+	if got := env["RABBITMQ_AMQP_URL"]; got != "secret:shared-broker" {
+		t.Errorf("RABBITMQ_AMQP_URL = %q, want the existing Secret", got)
+	}
+	if got := env["RABBITMQ_MANAGEMENT_URL"]; got != "http://broker.shared.svc:15672/" {
+		t.Errorf("RABBITMQ_MANAGEMENT_URL = %q, want rabbitmq.managementUrl", got)
 	}
 }

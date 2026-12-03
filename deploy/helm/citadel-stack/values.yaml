@@ -222,6 +222,16 @@ debezium:
     repository: quay.io/debezium/server
     tag: "3.2.0.Final"
     pullPolicy: IfNotPresent
+  # Debezium exits while the outbox table does not exist, and the restart
+  # backoff grows to five minutes. An init container polls with psql until the
+  # application creates the table, so Debezium starts one time.
+  waitForTable:
+    enabled: true
+    table: public.outbox
+    image:
+      repository: postgres
+      tag: "15"
+      pullPolicy: IfNotPresent
   # The app database. An empty host means the chart app-db, and an empty
   # existingSecret means the chart app-db Secret. An existing database needs
   # wal_level=logical and a role with REPLICATION. SDD section 10.1 lists the
@@ -303,3 +313,54 @@ networkPolicy:
   # to null.
   clientLabels:
     citadel.io/client: "true"
+
+# A helm test pod that runs citadel inside the cluster, beside the app. It
+# reaches every service by its service name, so it needs no port-forward. Run it
+# with helm test <release>. The exit code of citadel is the result of the pod,
+# and helm test fails on any non-zero code.
+citadelTest:
+  enabled: false
+  image:
+    repository: ghcr.io/andersonten/citadel
+    tag: "0.1.0"
+    pullPolicy: IfNotPresent
+  # The ConfigMap that holds citadel.yaml. The pod mounts it at
+  # /pack/citadel.yaml.
+  config:
+    configMap: ""
+    key: citadel.yaml
+  # The scenario pack. A ConfigMap holds no directory, so each entry mounts one
+  # ConfigMap at /pack/<path>. Create one ConfigMap for each directory, for
+  # example with kubectl create configmap team-a-scenarios
+  # --from-file=simulation/scenarios.
+  #   - configMap: team-a-scenarios
+  #     path: scenarios
+  pack: []
+  # The scenario files to run, relative to /pack. citadel run needs each path,
+  # and the image holds no shell to expand a pattern.
+  scenarios: []
+  # More arguments for citadel run, for example --keep-going.
+  extraArgs: []
+  # More environment variables, for example APP_URL. The chart sets
+  # WIREMOCK_URL, WIREMOCK_ADMIN_URL, EVENT_TRIGGER_URL, EVENT_TRIGGER_TOKEN,
+  # EVENT_CAPTURE_URL, EVENT_CAPTURE_TOKEN, RABBITMQ_AMQP_URL and, for a chart
+  # service, RABBITMQ_MANAGEMENT_URL and APP_DB_DSN. A value here with the same
+  # name replaces the chart value.
+  env: []
+  # The pod writes the run bundles to /work/runs and the JUnit report to
+  # /work/junit.xml. The default volume is an emptyDir, so both go away with the
+  # pod. The JSON event stream of the run goes to the pod log.
+  workVolume:
+    emptyDir: {}
+  # The image is FROM scratch and runs as uid 65532.
+  podSecurityContext:
+    runAsUser: 65532
+    runAsGroup: 65532
+    fsGroup: 65532
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      cpu: 500m
+      memory: 256Mi

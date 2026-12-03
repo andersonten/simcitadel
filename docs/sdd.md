@@ -1617,6 +1617,29 @@ deploys Debezium Server as the change data capture of §10.1.
   Secret is missing.
 - The container runs as user 185 with a read-only root filesystem. `/tmp` and
   `/debezium/data` are `emptyDir` volumes.
+- Debezium exits while the outbox table does not exist. With
+  `debezium.waitForTable.enabled`, an init container polls with `psql` until
+  `debezium.waitForTable.table` exists. The default is `public.outbox`.
+
+**Test pod.** `citadelTest.enabled` defaults to `false`. With `true`, the chart
+renders a `helm test` hook Pod that runs `citadel run` from the image
+`ghcr.io/andersonten/citadel`.
+
+- The pod mounts the ConfigMap `citadelTest.config.configMap` at
+  `/pack/citadel.yaml`, and each entry of `citadelTest.pack` at
+  `/pack/<path>`. It runs each path of `citadelTest.scenarios`.
+- The chart sets the addresses and the tokens of its services in the variables
+  of `.env.example`. `citadelTest.env` adds a variable or replaces one.
+- The pod carries `networkPolicy.clientLabels`. Its restart policy is `Never`,
+  so the exit code of `citadel` is the result of `helm test`.
+- The pod writes the bundles and the JUnit report to `citadelTest.workVolume`.
+- The render fails when `citadelTest.config.configMap` or
+  `citadelTest.scenarios` is empty.
+
+`make kind-e2e` proves the chart in a kind cluster. It builds the images,
+installs the chart with Debezium and the test pod, and deploys the example app.
+`helm test` then runs the reference scenarios and must exit 0, and a broken
+expectation must exit 1.
 
 The same scenario files run against it with the cluster `citadel.yaml` and
 `citadel forward`.

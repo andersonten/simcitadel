@@ -12,6 +12,9 @@ Components:
 {{- if .Values.appDb.enabled }}
   - Application Database (Postgres)
 {{- end }}
+{{- if .Values.debezium.enabled }}
+  - Debezium Server. It starts after the application creates {{ .Values.debezium.waitForTable.table }}.
+{{- end }}
 {{- if not .Values.rabbitmq.enabled }}
 
 The sidecars read the AMQP URL from Secret {{ .Values.rabbitmq.existingSecret }}.
@@ -48,5 +51,11 @@ Set the owner label in values.yaml to identify the team that owns this release.
 
 Run scenarios with:
   citadel run --config citadel.yaml <scenario>
+{{- if .Values.citadelTest.enabled }}
+
+Run the scenarios of citadelTest.scenarios inside the cluster with:
+  helm test {{ .Release.Name }} -n {{ .Release.Namespace }}
+  kubectl logs {{ include "citadel-stack.componentName" (dict "root" . "component" "citadel-test") }} -n {{ .Release.Namespace }}
+{{- end }}
 
 Use "citadel doctor" to verify that all targets are reachable.

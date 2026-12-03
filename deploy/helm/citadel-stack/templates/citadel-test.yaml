@@ -1,0 +1,126 @@
+{{- if .Values.citadelTest.enabled }}
+{{- $test := .Values.citadelTest }}
+{{- if not $test.config.configMap }}
+{{- fail "citadelTest.config.configMap is required when citadelTest.enabled is true" }}
+{{- end }}
+{{- if not $test.scenarios }}
+{{- fail "citadelTest.scenarios needs at least one scenario path when citadelTest.enabled is true" }}
+{{- end }}
+{{- $userEnv := dict }}
+{{- range $test.env }}
+{{- $_ := set $userEnv .name true }}
+{{- end }}
+{{- $chartEnv := list }}
+{{- if .Values.wiremock.enabled }}
+{{- $wiremock := printf "http://%s:8080" (include "citadel-stack.componentName" (dict "root" . "component" "wiremock")) }}
+{{- $chartEnv = append $chartEnv (dict "name" "WIREMOCK_URL" "value" $wiremock) }}
+{{- $chartEnv = append $chartEnv (dict "name" "WIREMOCK_ADMIN_URL" "value" (printf "%s/__admin" $wiremock)) }}
+{{- end }}
+{{- $chartEnv = append $chartEnv (dict "name" "EVENT_TRIGGER_URL" "value" (printf "http://%s:8080" (include "citadel-stack.componentName" (dict "root" . "component" "event-trigger")))) }}
+{{- $chartEnv = append $chartEnv (dict "name" "EVENT_TRIGGER_TOKEN" "valueFrom" (dict "secretKeyRef" (include "citadel-stack.tokenSecretRef" (dict "root" . "component" "event-trigger" "auth" .Values.eventTrigger.auth) | fromYaml))) }}
+{{- $chartEnv = append $chartEnv (dict "name" "EVENT_CAPTURE_URL" "value" (printf "http://%s:8080" (include "citadel-stack.componentName" (dict "root" . "component" "event-capture")))) }}
+{{- $chartEnv = append $chartEnv (dict "name" "EVENT_CAPTURE_TOKEN" "valueFrom" (dict "secretKeyRef" (include "citadel-stack.tokenSecretRef" (dict "root" . "component" "event-capture" "auth" .Values.eventCapture.auth) | fromYaml))) }}
+{{- $chartEnv = append $chartEnv (dict "name" "RABBITMQ_AMQP_URL" "valueFrom" (dict "secretKeyRef" (dict "name" (include "citadel-stack.amqpSecretName" .) "key" (include "citadel-stack.amqpSecretKey" .)))) }}
+{{- if .Values.rabbitmq.enabled }}
+{{- $chartEnv = append $chartEnv (dict "name" "RABBITMQ_MANAGEMENT_URL" "value" (printf "http://%s:15672" (include "citadel-stack.componentName" (dict "root" . "component" "rabbitmq")))) }}
+{{- else if .Values.rabbitmq.managementUrl }}
+{{- $chartEnv = append $chartEnv (dict "name" "RABBITMQ_MANAGEMENT_URL" "value" .Values.rabbitmq.managementUrl) }}
+{{- end }}
+{{- $appDbAuth := include "citadel-stack.componentName" (dict "root" . "component" "app-db-auth") }}
+apiVersion: v1
+kind: Pod
+metadata:
+  name: {{ include "citadel-stack.componentName" (dict "root" . "component" "citadel-test") }}
+  labels:
+    {{- include "citadel-stack.labels" . | nindent 4 }}
+    {{- include "citadel-stack.selectorLabels" (dict "root" . "component" "citadel-test") | nindent 4 }}
+    {{- if .Values.networkPolicy.enabled }}
+    {{- toYaml .Values.networkPolicy.clientLabels | nindent 4 }}
+    {{- end }}
+  annotations:
+    helm.sh/hook: test
+    # The pod stays after the run, so kubectl logs can read it. The next helm
+    # test deletes it first.
+    helm.sh/hook-delete-policy: before-hook-creation
+spec:
+  restartPolicy: Never
+  {{- include "citadel-stack.imagePullSecrets" . | nindent 2 }}
+  securityContext:
+    {{- include "citadel-stack.podSecurityContext" $test.podSecurityContext | nindent 4 }}
+  containers:
+    - name: citadel
+      image: "{{ $test.image.repository }}:{{ $test.image.tag }}"
+      imagePullPolicy: {{ $test.image.pullPolicy }}
+      workingDir: /pack
+      args:
+        - run
+        - --config=/pack/citadel.yaml
+        - --output=json
+        - --bundle-dir=/work/runs
+        - --junit=/work/junit.xml
+        {{- range $test.extraArgs }}
+        - {{ . | quote }}
+        {{- end }}
+        {{- range $test.scenarios }}
+        - {{ . | quote }}
+        {{- end }}
+      env:
+        {{- range $chartEnv }}
+        {{- if not (hasKey $userEnv .name) }}
+        - {{ toYaml . | indent 10 | trim }}
+        {{- end }}
+        {{- end }}
+        {{- if and .Values.appDb.enabled (not (hasKey $userEnv "APP_DB_DSN")) }}
+        # Kubernetes expands $(NAME) from the variables above it, so the DSN
+        # holds the credentials of the chart Secret.
+        - name: CITADEL_TEST_APP_DB_USER
+          valueFrom:
+            secretKeyRef:
+              name: {{ $appDbAuth }}
+              key: username
+        - name: CITADEL_TEST_APP_DB_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: {{ $appDbAuth }}
+              key: password
+        - name: CITADEL_TEST_APP_DB_NAME
+          valueFrom:
+            secretKeyRef:
+              name: {{ $appDbAuth }}
+              key: database
+        - name: APP_DB_DSN
+          value: "postgres://$(CITADEL_TEST_APP_DB_USER):$(CITADEL_TEST_APP_DB_PASSWORD)@{{ include "citadel-stack.componentName" (dict "root" . "component" "app-db") }}:5432/$(CITADEL_TEST_APP_DB_NAME)?sslmode=disable"
+        {{- end }}
+        {{- with $test.env }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      resources:
+        {{- toYaml $test.resources | nindent 8 }}
+      securityContext:
+        {{- include "citadel-stack.containerSecurityContext" . | nindent 8 }}
+      volumeMounts:
+        - name: pack
+          mountPath: /pack
+        - name: work
+          mountPath: /work
+        - name: config
+          mountPath: /pack/citadel.yaml
+          subPath: {{ $test.config.key }}
+        {{- range $index, $entry := $test.pack }}
+        - name: pack-{{ $index }}
+          mountPath: /pack/{{ required "each citadelTest.pack entry needs a path" $entry.path | trimPrefix "/" }}
+        {{- end }}
+  volumes:
+    - name: pack
+      emptyDir: {}
+    - name: work
+      {{- toYaml $test.workVolume | nindent 6 }}
+    - name: config
+      configMap:
+        name: {{ $test.config.configMap }}
+    {{- range $index, $entry := $test.pack }}
+    - name: pack-{{ $index }}
+      configMap:
+        name: {{ required "each citadelTest.pack entry needs a configMap" $entry.configMap }}
+    {{- end }}
+{{- end }}

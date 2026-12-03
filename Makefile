@@ -1,4 +1,4 @@
-.PHONY: help fmt tidy vet build citadel test test-integration test-chart verify stack-up stack-down stack-verify pin-check
+.PHONY: help fmt tidy vet build citadel test test-integration test-chart kind-e2e verify stack-up stack-down stack-verify pin-check
 
 GO ?= go
 COMPOSE_DIR := deploy/compose
@@ -20,6 +20,7 @@ help:
 	@echo "citadel          Build the citadel binary with the build identity"
 	@echo "test-integration Run the container-backed tests of SDD 14.2"
 	@echo "test-chart       Lint the Helm chart and run its render tests"
+	@echo "kind-e2e         Run the reference scenarios in a kind cluster with helm test"
 	@echo "stack-up         Start the compose stack and wait for every service"
 	@echo "stack-verify     Start the stack, assert every service is healthy, then stop it"
 	@echo "pin-check        Assert every compose image digest matches the registry"
@@ -52,6 +53,11 @@ test-integration:
 test-chart:
 	helm lint deploy/helm/citadel-stack
 	$(GO) test -tags=chart ./deploy/helm/...
+
+# The kind acceptance run needs Docker, kind, kubectl and helm. It uses its own
+# kubeconfig and refuses any context other than its kind cluster.
+kind-e2e:
+	deploy/kind/e2e.sh
 
 verify: fmt tidy vet build test
 

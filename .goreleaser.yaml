@@ -126,6 +126,25 @@ dockers_v2:
       org.opencontainers.image.licenses: MIT
       org.opencontainers.image.version: "{{ .Version }}"
 
+  - id: citadel
+    ids: [citadel]
+    dockerfile: deploy/docker/citadel.Dockerfile
+    images:
+      - ghcr.io/andersonten/citadel
+    tags:
+      - "{{ .Version }}"
+      - "{{ .Major }}.{{ .Minor }}"
+      - latest
+    platforms:
+      - linux/amd64
+      - linux/arm64
+    labels:
+      org.opencontainers.image.title: citadel
+      org.opencontainers.image.description: Citadel CLI. It runs scenarios against an environment, for example from a CI job or a helm test pod.
+      org.opencontainers.image.source: https://github.com/andersonten/simcitadel
+      org.opencontainers.image.licenses: MIT
+      org.opencontainers.image.version: "{{ .Version }}"
+
 release:
   draft: false
   prerelease: auto
@@ -135,4 +154,5 @@ release:
     ```
     docker pull ghcr.io/andersonten/event-trigger:{{ .Version }}
     docker pull ghcr.io/andersonten/event-capture:{{ .Version }}
+    docker pull ghcr.io/andersonten/citadel:{{ .Version }}
     ```
