@@ -275,10 +275,27 @@ type DebeziumOutboxTarget struct {
 	// skipped-operation check of SDD section 4.11 reads its statistics, so it needs
 	// the name. An application that follows section 10.1 leaves it unset.
 	OutboxTable string `yaml:"outboxTable"`
+
+	// SlotName is the replication slot that the connector reads. Doctor checks
+	// that the app database holds it. An application that follows section 10.1
+	// leaves it unset.
+	SlotName string `yaml:"slotName"`
 }
 
 // DefaultOutboxTable is the table of SDD section 10.1.
 const DefaultOutboxTable = "public.outbox"
+
+// DefaultSlotName is the replication slot of SDD section 10.1.
+const DefaultSlotName = "pe_outbox_slot"
+
+// SlotNameOrDefault returns the configured slot name, or the slot of SDD
+// section 10.1 when none is set.
+func (d *DebeziumOutboxTarget) SlotNameOrDefault() string {
+	if d == nil || d.SlotName == "" {
+		return DefaultSlotName
+	}
+	return d.SlotName
+}
 
 // OutboxTableOrDefault returns the configured outbox table, or the table of SDD
 // section 10.1 when none is set.
@@ -745,7 +762,7 @@ var knownNestedKeys = map[string]map[string]bool{
 	"targets.app":             {"url": true, "graphqlPath": true, "readinessPath": true, "auth": true},
 	"targets.app-db":          {"driver": true, "dsn": true, "inbox": true},
 	"targets.upstream-shadow": {"driver": true, "dsn": true, "inbox": true},
-	"targets.debezium-outbox": {"url": true, "connectorName": true, "outboxTable": true},
+	"targets.debezium-outbox": {"url": true, "connectorName": true, "outboxTable": true, "slotName": true},
 	"defaults": {
 		"awaitTimeout": true, "awaitInterval": true, "quietPeriod": true,
 		"publishBudget": true, "appReadyTimeout": true, "resetSettle": true,

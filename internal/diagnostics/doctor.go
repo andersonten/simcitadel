@@ -47,6 +47,8 @@ const (
 const (
 	walLevelQuery             = `SHOW wal_level`
 	replicationSlotQuery      = `SELECT slot_name, active FROM pg_replication_slots`
+	replicationRoleQuery      = `SELECT rolname, rolreplication, rolsuper FROM pg_roles WHERE rolname = current_user`
+	expectedSlotQuery         = `SELECT active FROM pg_replication_slots WHERE slot_name = $1`
 	inboxColumnQuery          = `SELECT table_schema, column_name FROM information_schema.columns WHERE table_name = $1`
 	inboxColumnQuerySQLServer = `SELECT table_schema, column_name FROM information_schema.columns WHERE table_name = @p1`
 )
@@ -115,6 +117,8 @@ func RunDoctor(ctx context.Context, cfg *config.CitadelConfig) []CheckResult {
 	results = append(results, checkAutoCreateRoutingKeyQueues(ctx, cfg))
 	results = append(results, checkInboxTable(ctx, cfg))
 	results = append(results, checkWalLevel(ctx, cfg))
+	results = append(results, checkReplicationRole(ctx, cfg))
+	results = append(results, checkReplicationSlot(ctx, cfg))
 	results = append(results, checkStaleReplicationSlot(ctx, cfg))
 	results = append(results, checkSQLAgent(ctx, cfg))
 	results = append(results, checkCaptureJobPollInterval(ctx, cfg))
@@ -1625,6 +1629,139 @@ func walLevelResult(ctx context.Context, handle *sql.DB) CheckResult {
 		Name:    name,
 		Status:  statusPass,
 		Message: "The app database reports wal_level=logical.",
+	}
+}
+
+// replicationTarget returns the app database when Debezium reads it. A team
+// with no outbox needs no replication, so the two replication checks skip.
+func replicationTarget(name string, cfg *config.CitadelConfig) (*config.DatabaseTarget, *CheckResult) {
+	if !debeziumConfigured(cfg) {
+		return nil, &CheckResult{Name: name, Status: statusSkip, Message: "Debezium outbox target is not configured, so the app database needs no replication."}
+	}
+	if cfg.Targets.AppDB == nil || cfg.Targets.AppDB.DSN == "" {
+		return nil, &CheckResult{Name: name, Status: statusSkip, Message: "App database target is not configured."}
+	}
+	if targetDialect(cfg.Targets.AppDB) == db.DialectSQLServer {
+		skip := postgresOnlyCheck(name, "a replication role and slot")
+		return nil, &skip
+	}
+	return cfg.Targets.AppDB, nil
+}
+
+// checkReplicationRole verifies that the role of the app database DSN can
+// stream changes. A platform database often grants no REPLICATION, and
+// Debezium then fails at start with a permission error. SDD section 10.1
+// lets the chart give Debezium the same role as the DSN.
+func checkReplicationRole(ctx context.Context, cfg *config.CitadelConfig) CheckResult {
+	const name = "postgres-replication-role"
+	target, skip := replicationTarget(name, cfg)
+	if skip != nil {
+		return *skip
+	}
+
+	handle, err := openDatabase(ctx, target)
+	if err != nil {
+		return databaseUnreachable(name, err)
+	}
+	defer handle.Close()
+
+	return replicationRoleResult(ctx, handle)
+}
+
+// replicationRoleResult reads the attributes of the current role.
+func replicationRoleResult(ctx context.Context, handle *sql.DB) CheckResult {
+	const name = "postgres-replication-role"
+
+	queryCtx, cancel := context.WithTimeout(ctx, checkTimeout)
+	defer cancel()
+
+	var role string
+	var replication, superuser bool
+	if err := handle.QueryRowContext(queryCtx, replicationRoleQuery).Scan(&role, &replication, &superuser); err != nil {
+		return CheckResult{
+			Name:        name,
+			Status:      statusFail,
+			Message:     fmt.Sprintf("Cannot read the attributes of the app database role: %s", err),
+			Remediation: "Grant the configured role permission to read pg_roles, then run doctor again.",
+		}
+	}
+
+	if !replication && !superuser {
+		return CheckResult{
+			Name:        name,
+			Status:      statusFail,
+			Message:     fmt.Sprintf("The app database role %s has no REPLICATION attribute, so Debezium cannot open a replication connection or create its slot.", role),
+			Remediation: fmt.Sprintf("Run 'ALTER ROLE %s WITH REPLICATION' as a superuser, or give Debezium a role that has the attribute. A managed Postgres can need its own grant, for example rds_replication.", role),
+		}
+	}
+
+	attribute := "REPLICATION"
+	if superuser {
+		attribute = "SUPERUSER"
+	}
+	return CheckResult{
+		Name:    name,
+		Status:  statusPass,
+		Message: fmt.Sprintf("The app database role %s has the %s attribute, so it can stream changes.", role, attribute),
+	}
+}
+
+// checkReplicationSlot verifies that the slot of the Debezium target exists.
+// Debezium creates the slot at start, so a missing slot means Debezium never
+// reached the database or failed before it streamed a change.
+func checkReplicationSlot(ctx context.Context, cfg *config.CitadelConfig) CheckResult {
+	const name = "replication-slot-present"
+	target, skip := replicationTarget(name, cfg)
+	if skip != nil {
+		return *skip
+	}
+
+	handle, err := openDatabase(ctx, target)
+	if err != nil {
+		return databaseUnreachable(name, err)
+	}
+	defer handle.Close()
+
+	return replicationSlotResult(ctx, handle, cfg.Targets.DebeziumOutbox.SlotNameOrDefault())
+}
+
+// replicationSlotResult looks up one slot in pg_replication_slots.
+func replicationSlotResult(ctx context.Context, handle *sql.DB, slot string) CheckResult {
+	const name = "replication-slot-present"
+
+	queryCtx, cancel := context.WithTimeout(ctx, checkTimeout)
+	defer cancel()
+
+	var active bool
+	err := handle.QueryRowContext(queryCtx, expectedSlotQuery, slot).Scan(&active)
+	if errors.Is(err, sql.ErrNoRows) {
+		return CheckResult{
+			Name:        name,
+			Status:      statusFail,
+			Message:     fmt.Sprintf("The app database holds no replication slot %s, so Debezium streams no change and no outbox event reaches the broker.", slot),
+			Remediation: "Start Debezium and read its log. Debezium creates the slot at start when wal_level is logical and its role has REPLICATION. If the connector uses another slot, set targets.debezium-outbox.slotName.",
+		}
+	}
+	if err != nil {
+		return CheckResult{
+			Name:        name,
+			Status:      statusFail,
+			Message:     fmt.Sprintf("Cannot read pg_replication_slots on the app database: %s", err),
+			Remediation: "Grant the configured role permission to read pg_replication_slots, then run doctor again.",
+		}
+	}
+
+	if !active {
+		return CheckResult{
+			Name:    name,
+			Status:  statusPass,
+			Message: fmt.Sprintf("The app database holds the replication slot %s with no Debezium attached. The stale slot check reports the consequence.", slot),
+		}
+	}
+	return CheckResult{
+		Name:    name,
+		Status:  statusPass,
+		Message: fmt.Sprintf("The app database holds the replication slot %s, and a Debezium is attached to it.", slot),
 	}
 }
 

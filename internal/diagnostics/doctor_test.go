@@ -899,6 +899,82 @@ func TestStaleReplicationSlotResult_NoSlot_Passes(t *testing.T) {
 	}
 }
 
+func TestReplicationRoleResult_RoleAttributes_ReportsTheRole(t *testing.T) {
+	tests := []struct {
+		name        string
+		replication bool
+		superuser   bool
+		want        string
+	}{
+		{name: "no replication attribute", want: "fail"},
+		{name: "replication attribute", replication: true, want: "pass"},
+		{name: "superuser", superuser: true, want: "pass"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			handle := newFakeDatabase(t, map[string]fakeResult{
+				replicationRoleQuery: {
+					columns: []string{"rolname", "rolreplication", "rolsuper"},
+					rows:    [][]driver.Value{{"app_user", tt.replication, tt.superuser}},
+				},
+			})
+
+			got := replicationRoleResult(context.Background(), handle)
+
+			if got.Status != tt.want {
+				t.Fatalf("status = %q, want %s, message %q", got.Status, tt.want, got.Message)
+			}
+			if !strings.Contains(got.Message, "app_user") {
+				t.Errorf("message %q does not name the role", got.Message)
+			}
+			if tt.want == "fail" && !strings.Contains(got.Remediation, "ALTER ROLE app_user WITH REPLICATION") {
+				t.Errorf("remediation %q does not give the grant", got.Remediation)
+			}
+		})
+	}
+}
+
+func TestReplicationSlotResult_SlotMissing_FailsAndNamesTheSlot(t *testing.T) {
+	handle := newFakeDatabase(t, map[string]fakeResult{
+		expectedSlotQuery: {columns: []string{"active"}},
+	})
+
+	got := replicationSlotResult(context.Background(), handle, "pe_outbox_slot")
+
+	if got.Status != "fail" {
+		t.Fatalf("status = %q, want fail, message %q", got.Status, got.Message)
+	}
+	if !strings.Contains(got.Message, "pe_outbox_slot") {
+		t.Errorf("message %q does not name the slot", got.Message)
+	}
+}
+
+func TestReplicationSlotResult_SlotPresent_Passes(t *testing.T) {
+	handle := newFakeDatabase(t, map[string]fakeResult{
+		expectedSlotQuery: {columns: []string{"active"}, rows: [][]driver.Value{{true}}},
+	})
+
+	got := replicationSlotResult(context.Background(), handle, "pe_outbox_slot")
+
+	if got.Status != "pass" {
+		t.Errorf("status = %q, want pass, message %q", got.Status, got.Message)
+	}
+}
+
+func TestReplicationChecks_NoDebeziumTarget_Skip(t *testing.T) {
+	cfg := &config.CitadelConfig{}
+	cfg.Targets.AppDB = &config.DatabaseTarget{Driver: "postgres", DSN: "postgres://user:pw@127.0.0.1:1/db"}
+
+	for _, got := range []CheckResult{
+		checkReplicationRole(context.Background(), cfg),
+		checkReplicationSlot(context.Background(), cfg),
+	} {
+		if got.Status != "skip" {
+			t.Errorf("check %s: status = %q, want skip without a Debezium target", got.Name, got.Status)
+		}
+	}
+}
+
 // referenceInbox returns the inbox configuration with the reference defaults.
 func referenceInbox() *config.InboxConfig {
 	return &config.InboxConfig{

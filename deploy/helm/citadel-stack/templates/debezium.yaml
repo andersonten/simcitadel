@@ -1,0 +1,134 @@
+{{- if .Values.debezium.enabled }}
+{{- $db := .Values.debezium.database }}
+{{- $broker := .Values.debezium.broker }}
+{{- if and (not $db.host) (not .Values.appDb.enabled) }}
+{{- fail "debezium.database.host is required when appDb.enabled is false" }}
+{{- end }}
+{{- if and (not $broker.host) (not .Values.rabbitmq.enabled) }}
+{{- fail "debezium.broker.host is required when rabbitmq.enabled is false" }}
+{{- end }}
+{{- if and $db.host (not $db.existingSecret) }}
+{{- fail "debezium.database.existingSecret is required when debezium.database.host is set" }}
+{{- end }}
+{{- if and $broker.host (not $broker.existingSecret) }}
+{{- fail "debezium.broker.existingSecret is required when debezium.broker.host is set" }}
+{{- end }}
+{{- $dbSecret := $db.existingSecret | default (include "citadel-stack.componentName" (dict "root" . "component" "app-db-auth")) }}
+{{- $brokerSecret := $broker.existingSecret | default (include "citadel-stack.componentName" (dict "root" . "component" "rabbitmq-auth")) }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "citadel-stack.componentName" (dict "root" . "component" "debezium") }}
+  labels:
+    {{- include "citadel-stack.labels" . | nindent 4 }}
+spec:
+  # A second instance publishes every outbox row twice. Recreate stops the old
+  # pod before the new one starts, so a rollout never runs two.
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "citadel-stack.selectorLabels" (dict "root" . "component" "debezium") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "citadel-stack.labels" . | nindent 8 }}
+        {{- include "citadel-stack.selectorLabels" (dict "root" . "component" "debezium") | nindent 8 }}
+    spec:
+      {{- include "citadel-stack.imagePullSecrets" . | nindent 6 }}
+      securityContext:
+        {{- include "citadel-stack.podSecurityContext" .Values.debezium.podSecurityContext | nindent 8 }}
+      containers:
+        - name: debezium
+          image: "{{ .Values.debezium.image.repository }}:{{ .Values.debezium.image.tag }}"
+          imagePullPolicy: {{ .Values.debezium.image.pullPolicy }}
+          env:
+            - name: DEBEZIUM_SOURCE_DATABASE_HOSTNAME
+              value: {{ $db.host | default (include "citadel-stack.componentName" (dict "root" . "component" "app-db")) | quote }}
+            - name: DEBEZIUM_SOURCE_DATABASE_PORT
+              value: {{ $db.port | quote }}
+            - name: DEBEZIUM_SOURCE_DATABASE_DBNAME
+              value: {{ $db.name | default .Values.appDb.auth.database | quote }}
+            - name: DEBEZIUM_SOURCE_DATABASE_SSLMODE
+              value: {{ $db.sslmode | quote }}
+            - name: DEBEZIUM_SOURCE_DATABASE_USER
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $dbSecret }}
+                  key: {{ $db.usernameKey }}
+            - name: DEBEZIUM_SOURCE_DATABASE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $dbSecret }}
+                  key: {{ $db.passwordKey }}
+            - name: DEBEZIUM_SINK_TYPE
+              value: rabbitmq
+            - name: DEBEZIUM_SINK_RABBITMQ_CONNECTION_HOST
+              value: {{ $broker.host | default (include "citadel-stack.componentName" (dict "root" . "component" "rabbitmq")) | quote }}
+            - name: DEBEZIUM_SINK_RABBITMQ_CONNECTION_PORT
+              value: {{ $broker.port | quote }}
+            - name: DEBEZIUM_SINK_RABBITMQ_CONNECTION_VIRTUAL_HOST
+              value: {{ include "citadel-stack.vhost" . | quote }}
+            - name: DEBEZIUM_SINK_RABBITMQ_CONNECTION_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $brokerSecret }}
+                  key: {{ $broker.usernameKey }}
+            - name: DEBEZIUM_SINK_RABBITMQ_CONNECTION_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $brokerSecret }}
+                  key: {{ $broker.passwordKey }}
+            {{- range $key, $value := .Values.debezium.config }}
+            - name: {{ $key }}
+              value: {{ $value | quote }}
+            {{- end }}
+          ports:
+            - containerPort: 8080
+              protocol: TCP
+          resources:
+            {{- toYaml .Values.debezium.resources | nindent 12 }}
+          securityContext:
+            {{- include "citadel-stack.containerSecurityContext" . | nindent 12 }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            - name: data
+              mountPath: /debezium/data
+          # Debezium exits when the outbox table does not exist yet, and the
+          # pod restarts until the application creates it. SDD section 10.1
+          # explains the start order.
+          readinessProbe:
+            httpGet:
+              path: /q/health
+              port: 8080
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /q/health/live
+              port: 8080
+            initialDelaySeconds: 30
+            periodSeconds: 20
+      volumes:
+        - name: tmp
+          emptyDir: {}
+        - name: data
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "citadel-stack.componentName" (dict "root" . "component" "debezium") }}
+  labels:
+    {{- include "citadel-stack.labels" . | nindent 4 }}
+spec:
+  type: ClusterIP
+  ports:
+    - port: 8080
+      targetPort: 8080
+      protocol: TCP
+  selector:
+    {{- include "citadel-stack.selectorLabels" (dict "root" . "component" "debezium") | nindent 4 }}
+{{- end }}
