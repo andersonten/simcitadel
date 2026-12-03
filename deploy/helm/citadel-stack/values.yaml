@@ -118,7 +118,7 @@ aePolicy:
 eventTrigger:
   image:
     repository: ghcr.io/andersonten/event-trigger
-    tag: "0.1.0"
+    tag: "0.2.0"
     pullPolicy: IfNotPresent
   # The image is FROM scratch and declares no USER. The binary reads no file,
   # so any non-root uid works.
@@ -152,7 +152,7 @@ eventTrigger:
 eventCapture:
   image:
     repository: ghcr.io/andersonten/event-capture
-    tag: "0.1.0"
+    tag: "0.2.0"
     pullPolicy: IfNotPresent
   # The image is FROM scratch and declares no USER. The binary reads no file,
   # so any non-root uid works.
@@ -322,7 +322,7 @@ citadelTest:
   enabled: false
   image:
     repository: ghcr.io/andersonten/citadel
-    tag: "0.1.0"
+    tag: "0.2.0"
     pullPolicy: IfNotPresent
   # The ConfigMap that holds citadel.yaml. The pod mounts it at
   # /pack/citadel.yaml.
