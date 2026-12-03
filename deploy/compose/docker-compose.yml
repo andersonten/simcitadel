@@ -128,6 +128,9 @@ services:
       EVENT_TRIGGER_AMQP_URL: "${AMQP_URL:-amqp://${RABBITMQ_DEFAULT_USER:-citadel}:${RABBITMQ_DEFAULT_PASS:-citadel}@rabbitmq:5672/}"
       EVENT_TRIGGER_PUBLISH_CONFIRM_TIMEOUT: "${PUBLISH_CONFIRM_TIMEOUT:-5s}"
       EVENT_TRIGGER_PUBLISH_BUDGET: "${PUBLISH_BUDGET:-100}"
+      # Empty by default, so the API stays open on 127.0.0.1. A value turns on
+      # the bearer token of SDD section 3.3.
+      EVENT_TRIGGER_TOKEN: "${EVENT_TRIGGER_TOKEN:-}"
     depends_on:
       rabbitmq:
         condition: service_healthy
@@ -155,6 +158,7 @@ services:
       EVENT_CAPTURE_EXCHANGES: "${CAPTURE_EXCHANGES:-public.orchestration-engine.Manuscript.v1:own,public.orchestration-engine.Task.v1:own}"
       EVENT_CAPTURE_BUFFER_SIZE: "${BUFFER_SIZE:-1000}"
       EVENT_CAPTURE_BIND_TIMEOUT: "${BIND_TIMEOUT:-120s}"
+      EVENT_CAPTURE_TOKEN: "${EVENT_CAPTURE_TOKEN:-}"
     depends_on:
       rabbitmq:
         condition: service_healthy

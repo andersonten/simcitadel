@@ -27,6 +27,23 @@ appDb.enabled is false. Create the citadel_environment table in the app
 database with the SQL of docs/sdd.md section 4.9.
 {{- end }}
 
+The sidecars require a bearer token. Read the tokens and export them for the
+targets.event-trigger.token and targets.event-capture.token keys of citadel.yaml:
+{{- range $component, $auth := dict "EVENT_TRIGGER_TOKEN" .Values.eventTrigger.auth "EVENT_CAPTURE_TOKEN" .Values.eventCapture.auth }}
+{{- $ref := include "citadel-stack.tokenSecretRef" (dict "root" $ "component" (ternary "event-trigger" "event-capture" (eq $component "EVENT_TRIGGER_TOKEN")) "auth" $auth) | fromYaml }}
+  export {{ $component }}=$(kubectl get secret {{ $ref.name }} -n {{ $.Release.Namespace }} -o jsonpath='{.data.{{ $ref.key }}}' | base64 -d)
+{{- end }}
+{{- if .Values.networkPolicy.enabled }}
+
+A NetworkPolicy admits traffic to the sidecars only from pods with these labels:
+{{- range $key, $value := .Values.networkPolicy.clientLabels }}
+  {{ $key }}: {{ $value | quote }}
+{{- end }}
+Put them on a pod that runs citadel. The app calls neither sidecar, so it needs
+no label. citadel forward still works, because a port-forward goes through the
+kubelet.
+{{- end }}
+
 Set the owner label in values.yaml to identify the team that owns this release.
 
 Run scenarios with:

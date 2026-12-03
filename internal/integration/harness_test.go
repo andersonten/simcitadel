@@ -115,6 +115,13 @@ func declareTopology(t *testing.T, ch *amqpdriver.Channel, exchange, queue, rout
 // startTriggerServer starts an in-process event trigger against the broker.
 func startTriggerServer(t *testing.T, amqpURL string, budget int) *httptest.Server {
 	t.Helper()
+	return startTriggerServerWithToken(t, amqpURL, budget, "")
+}
+
+// startTriggerServerWithToken is startTriggerServer behind the bearer token of
+// SDD section 3.3.
+func startTriggerServerWithToken(t *testing.T, amqpURL string, budget int, token string) *httptest.Server {
+	t.Helper()
 
 	conn := dial(t, amqpURL)
 	ch := channel(t, conn)
@@ -125,6 +132,7 @@ func startTriggerServer(t *testing.T, amqpURL string, budget int) *httptest.Serv
 	}
 
 	srv := trigger.NewServer(pub, trigger.NewBudget(budget), func() bool { return !conn.IsClosed() })
+	srv.SetToken(token)
 	httpSrv := httptest.NewServer(srv.Handler())
 	t.Cleanup(httpSrv.Close)
 	return httpSrv
@@ -141,6 +149,13 @@ func startCaptureService(t *testing.T, amqpURL string, exchanges ...string) (str
 // startPrefixedCaptureService is startCaptureService for an environment whose
 // environment.namePrefix is namePrefix.
 func startPrefixedCaptureService(t *testing.T, amqpURL, namePrefix string, exchanges ...string) (string, *capture.BindingManager) {
+	t.Helper()
+	return startCaptureServiceWithToken(t, amqpURL, namePrefix, "", exchanges...)
+}
+
+// startCaptureServiceWithToken is startPrefixedCaptureService behind the bearer
+// token of SDD section 3.3.
+func startCaptureServiceWithToken(t *testing.T, amqpURL, namePrefix, token string, exchanges ...string) (string, *capture.BindingManager) {
 	t.Helper()
 
 	conn := dial(t, amqpURL)
@@ -161,7 +176,9 @@ func startPrefixedCaptureService(t *testing.T, amqpURL, namePrefix string, excha
 	}()
 
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	httpSrv := httptest.NewServer(capture.NewServer(bm.Buffer(), bm.Status, logger).Handler())
+	srv := capture.NewServer(bm.Buffer(), bm.Status, logger)
+	srv.SetToken(token)
+	httpSrv := httptest.NewServer(srv.Handler())
 	t.Cleanup(httpSrv.Close)
 
 	waitForBindings(t, bm, exchanges...)

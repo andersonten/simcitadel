@@ -93,10 +93,13 @@ targets:
   wiremock:
     url: "${WIREMOCK_URL}"
     adminUrl: "${WIREMOCK_ADMIN_URL}"
+  # The bearer tokens are optional. An empty value sends no token.
   event-trigger:
     url: "${EVENT_TRIGGER_URL}"
+    token: "${EVENT_TRIGGER_TOKEN:-}"
   event-capture:
     url: "${EVENT_CAPTURE_URL}"
+    token: "${EVENT_CAPTURE_TOKEN:-}"
   rabbitmq:
     amqpUrl: "${RABBITMQ_AMQP_URL}"
     managementUrl: "${RABBITMQ_MANAGEMENT_URL}"
@@ -303,9 +306,14 @@ EVENT_TRIGGER_URL=http://127.0.0.1:8081
 EVENT_CAPTURE_URL=http://127.0.0.1:8082
 APP_URL=http://127.0.0.1:5000
 APP_DB_DSN=postgres://citadel:citadel@127.0.0.1:5432/citadel?sslmode=disable
+# Optional. Set both to turn on the sidecar bearer tokens in compose.
+EVENT_TRIGGER_TOKEN=
+EVENT_CAPTURE_TOKEN=
 ```
 
-Copy the file to `.env` and source it before a run.
+Copy the file to `.env` and source it before a run. The compose stack and the
+CLI read the same two token variables, so one value turns on the token for
+both sides.
 
 ## Writing a scenario
 
@@ -557,6 +565,40 @@ kubernetes:
 
 Run `citadel forward` to open the tunnels before a scenario run. The same
 scenarios, payloads, and stubs work in both local and cluster environments.
+
+### Tokens and network policy
+
+The chart puts a bearer token on each sidecar. With no value, it generates a
+random token into a Secret and keeps it across upgrades. Read the tokens into
+the variables that `citadel.yaml` references:
+
+```bash
+export EVENT_TRIGGER_TOKEN=$(kubectl get secret <release>-event-trigger-token \
+  -n <namespace> -o jsonpath='{.data.token}' | base64 -d)
+export EVENT_CAPTURE_TOKEN=$(kubectl get secret <release>-event-capture-token \
+  -n <namespace> -o jsonpath='{.data.token}' | base64 -d)
+```
+
+To supply your own value, set `eventTrigger.auth.token`, or set
+`eventTrigger.auth.existingSecret` and `eventTrigger.auth.existingSecretKey`.
+The `eventCapture.auth` values work the same way. Restart the sidecar pods
+after a change of the token.
+
+A NetworkPolicy admits ingress to each sidecar only from pods with the label
+`citadel.io/client: "true"`. Put this label on a pod that runs `citadel`. The
+app calls neither sidecar, so it needs no label. Put the label also on a
+WireMock that the platform owns, because the closed-loop webhook calls the
+trigger. `networkPolicy.clientLabels` changes the label, and
+`networkPolicy.enabled: false` removes the policies.
+
+`kubectl port-forward` reaches the pod through the kubelet, and the policy does
+not apply to it. `citadel forward` and every command that uses its tunnels
+therefore need no label.
+
+The CLI adds the trigger token to each WireMock webhook that calls `/publish`
+or `/publish-sequence`. The token is then part of the WireMock mappings, and
+any client of the WireMock admin API can read it. Run `citadel doctor` to
+prove that both sides hold the same token.
 
 ### A broker that other environments share
 

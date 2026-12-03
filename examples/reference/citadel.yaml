@@ -17,10 +17,14 @@ targets:
   wiremock:
     url: "${WIREMOCK_URL}"
     adminUrl: "${WIREMOCK_ADMIN_URL}"
+  # The tokens of SDD section 3.3 read the same variables as the compose stack.
+  # An empty value sends no token, and the compose default is empty.
   event-trigger:
     url: "${EVENT_TRIGGER_URL}"
+    token: "${EVENT_TRIGGER_TOKEN:-}"
   event-capture:
     url: "${EVENT_CAPTURE_URL}"
+    token: "${EVENT_CAPTURE_TOKEN:-}"
   rabbitmq:
     amqpUrl: "${RABBITMQ_AMQP_URL}"
     managementUrl: "${RABBITMQ_MANAGEMENT_URL}"
